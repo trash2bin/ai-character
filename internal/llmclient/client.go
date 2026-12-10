@@ -1,5 +1,5 @@
 // Адаптер Chat Completions под контракт llm.Client: шлюз говорит на этом диалекте,
-// ядро ждёт свой. Вся разница диалектов живёт здесь, доменный код её не видит.
+// ядро ждёт свой. Разница диалектов живёт здесь, доменный код её не видит.
 package llmclient
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,16 +21,18 @@ import (
 type Config struct {
 	BaseURL string
 	APIKey  string
-	// Timeout ограничивает ожидание заголовков ответа, а не весь поток: генерация
-	// длинного ответа дольше таймаута не обрывается.
-	Timeout    time.Duration
-	HTTPClient *http.Client
+	// HeaderTimeout ограничивает ожидание заголовков ответа, а не весь поток: генерация
+	// длинного ответа дольше этого срока не обрывается.
+	HeaderTimeout time.Duration
+	HTTPClient    *http.Client
+	Logger        *slog.Logger
 }
 
 type Client struct {
 	endpoint string
 	apiKey   string
 	http     *http.Client
+	log      *slog.Logger
 }
 
 var _ llm.Client = (*Client)(nil)
@@ -42,14 +45,23 @@ func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return nil, errors.New("llm client: API key is required")
 	}
+	if cfg.HTTPClient != nil && cfg.HeaderTimeout > 0 {
+		return nil, errors.New("llm client: set either HTTPClient or HeaderTimeout, not both")
+	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: cfg.Timeout}}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = cfg.HeaderTimeout
+		client = &http.Client{Transport: transport}
 	}
-	return &Client{endpoint: endpoint, apiKey: cfg.APIKey, http: client}, nil
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Client{endpoint: endpoint, apiKey: cfg.APIKey, http: client, log: logger}, nil
 }
 
-// chatEndpoint принимает и базу, и полный путь: у шлюзов он бывает с префиксом.
+// принимает и базу, и полный путь: у шлюзов он бывает с префиксом вроде /api/v1.
 func chatEndpoint(base string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {
@@ -86,10 +98,19 @@ func (c *Client) Stream(ctx context.Context, request llm.Request, emit func(llm.
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return llm.Response{}, responseError(response)
 	}
-	return decodeStream(response.Body, emit)
+	decoded, missingUsage, err := decodeStream(response.Body, emit)
+	if err != nil {
+		return decoded, err
+	}
+	if missingUsage {
+		// нулевой учёт молча включал бы бюджет, который никогда не срабатывает
+		c.log.Warn("provider did not report usage",
+			"model", request.Model, "session_id", request.SessionID, "request_id", decoded.ProviderRequestID)
+	}
+	return decoded, nil
 }
 
-// responseError несёт тело ответа целиком: провайдеры кладут причину в него, а не в заголовки.
+// несёт тело ответа целиком: провайдеры кладут причину в него, а не в заголовки.
 func responseError(response *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 	message := strings.TrimSpace(string(raw))

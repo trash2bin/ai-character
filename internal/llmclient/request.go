@@ -3,6 +3,7 @@ package llmclient
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,10 @@ import (
 )
 
 func encodeRequest(request llm.Request) ([]byte, error) {
+	if request.ThinkingBudget > 0 && request.ThinkingEffort == "" {
+		// диалект знает только уровень усилия: молча выключить thinking нельзя
+		return nil, errors.New("llm client: thinking budget is not supported, declare effort in the model registry")
+	}
 	tools, err := encodeTools(request)
 	if err != nil {
 		return nil, err
@@ -25,6 +30,8 @@ func encodeRequest(request llm.Request) ([]byte, error) {
 		wire["tools"] = tools
 	}
 	if request.Final {
+		// тулы остаются в теле, запрещается только вызов: часть шлюзов отвергает
+		// tool_choice без объявленных тулов
 		wire["tool_choice"] = "none"
 	}
 	if request.ThinkingEffort != "" {
@@ -34,9 +41,6 @@ func encodeRequest(request llm.Request) ([]byte, error) {
 }
 
 func encodeTools(request llm.Request) ([]any, error) {
-	if request.Final {
-		return nil, nil
-	}
 	tools := make([]any, 0, len(request.Tools))
 	for _, definition := range request.Tools {
 		if len(definition.InputSchema) == 0 || !json.Valid(definition.InputSchema) {
@@ -58,7 +62,7 @@ func encodeTools(request llm.Request) ([]any, error) {
 	return tools, nil
 }
 
-// encodeMessages: текст и вызовы одного сообщения склеиваются в одно сообщение ассистента,
+// текст и вызовы одного сообщения склеиваются в одно сообщение ассистента,
 // результаты тулов уходят отдельными сообщениями роли tool, как требует диалект.
 func encodeMessages(messages []core.Message) []any {
 	encoded := make([]any, 0, len(messages))
@@ -112,11 +116,20 @@ func encodeToolCall(call *core.ToolCall) map[string]any {
 	}
 }
 
+// результат-строка разворачивается: модель должна видеть текст, а не его JSON-экранирование.
 func resultContent(result *core.ToolResult) string {
 	if result.Error != "" {
 		return result.Error
 	}
-	return string(result.Output)
+	raw := strings.TrimSpace(string(result.Output))
+	if raw == "" {
+		return ""
+	}
+	var unwrapped string
+	if err := json.Unmarshal(result.Output, &unwrapped); err == nil {
+		return unwrapped
+	}
+	return raw
 }
 
 func partText(part core.Part) string {
