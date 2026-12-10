@@ -3,6 +3,8 @@ BIN ?= bin/api
 PKG ?= ./...
 GOLANGCI ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 SQLC ?= github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+COMPOSE ?= docker-compose
+IMAGE ?= ai-character:local
 DB ?= postgres://app:app@localhost:5439/app?sslmode=disable
 
 .PHONY: help
@@ -61,6 +63,26 @@ lint: ## golangci-lint
 .PHONY: tidy
 tidy: ## go mod tidy
 	$(GO) mod tidy
+
+.PHONY: docker-build
+docker-build: ## собрать образ
+	docker build -t $(IMAGE) .
+
+.PHONY: docker-up
+docker-up: ## поднять базу, миграции и API
+	$(COMPOSE) up -d --build
+
+.PHONY: docker-down
+docker-down: ## остановить контейнеры
+	$(COMPOSE) down
+
+.PHONY: docker-migrate
+docker-migrate: ## накатить миграции в базу из compose
+	$(COMPOSE) run --rm migrate up
+
+.PHONY: docker-logs
+docker-logs: ## логи API из compose
+	$(COMPOSE) logs -f api
 
 .PHONY: check
 check: fmt vet test lint ## всё перед коммитом

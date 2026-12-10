@@ -1,0 +1,13 @@
+# Секреты и артефакты в образ не попадают: .env подставляет compose, а не сборка.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+bin
+cover.out
+web/node_modules
+web/dist
+openspec
+docs
+*.md

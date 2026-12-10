@@ -5,3 +5,4 @@ cover.out
 node_modules/
 dist/
 .pi
+vendor/
