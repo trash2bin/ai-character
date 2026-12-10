@@ -13,13 +13,35 @@ AI-персонаж с характером, настроением, памят�
 ## Запуск
 
 ```bash
-cp .env.example .env    # заполнить ключи
-make run                # API на :8080
-make test               # тесты
-make check              # fmt, vet, тесты, линтер
+cp .env.example .env     # заполнить ключи
+set -a; . ./.env; set +a # приложение читает только окружение, .env подхватывает шелл
+make run                 # API на :8080
+make test                # тесты без внешних сервисов
+make check               # fmt, vet, тесты, линтер
 ```
 
 `make help` печатает список целей.
+
+## База
+
+Postgres 19 с `pgvector` живёт в контейнере, порт `5439` (совпадает с `DATABASE_URL` в `.env.example`).
+
+```bash
+docker run -d --name aichar-pg \
+  -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app \
+  -p 5439:5432 pgvector/pgvector:pg19
+```
+
+Пул `pgx` поднимается на старте и пингует базу, `/readyz` проверяет то же самое в рантайме. Схемы пока нет: каталоги и команды под неё готовы, SQL появится вместе с реализациями store.
+
+```bash
+make migrate-status     # состояние миграций
+make migrate-up         # накатить (пока нечего: файлов в migrations нет)
+make migrate-down       # откатить всё
+make generate           # sqlc по migrations и queries (пока нечего генерировать)
+```
+
+Миграции кладутся в `internal/db/migrate/migrations` в формате goose и вшиваются в бинарь через `embed.FS`, накат идёт отдельной командой, а не на старте API. Запросы кладутся в `internal/db/queries` с аннотациями sqlc, генерация пишет типы в `internal/db/sqlcdb`.
 
 ## Требования к окружению
 
@@ -29,4 +51,4 @@ make check              # fmt, vet, тесты, линтер
 
 ## Состояние
 
-Сейчас в репозитории каркас: конфигурация из окружения с валидацией, логгер с маскированием переписки, `GET /healthz`, Makefile и линтер. Дальше по задачам `openspec/changes/app-foundation/tasks.md`.
+Сейчас в репозитории каркас: конфигурация из окружения с валидацией, логгер с маскированием переписки, пул `pgx` с проверкой доступности на старте, `GET /healthz` и `GET /readyz`, пустые каталоги миграций и запросов под `goose` и `sqlc`, Makefile и линтер. Схема базы, store-реализации и остальное идут по задачам `openspec/changes/app-foundation/tasks.md`.

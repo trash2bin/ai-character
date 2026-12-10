@@ -2,6 +2,8 @@ GO ?= go
 BIN ?= bin/api
 PKG ?= ./...
 GOLANGCI ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+SQLC ?= github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+DB ?= postgres://app:app@localhost:5439/app?sslmode=disable
 
 .PHONY: help
 help:
@@ -18,6 +20,26 @@ build: ## собрать бинарь в bin/api
 .PHONY: test
 test: ## юнит-тесты
 	$(GO) test -race -count=1 $(PKG)
+
+.PHONY: test-integration
+test-integration: ## тесты вместе с базой из TEST_DATABASE_URL
+	TEST_DATABASE_URL='$(DB)' $(GO) test -race -count=1 $(PKG)
+
+.PHONY: generate
+generate: ## сгенерировать sqlc из migrations и queries
+	@if [ -z "$$(ls internal/db/queries/*.sql 2>/dev/null)" ]; then echo "generate: запросов пока нет"; else $(GO) run $(SQLC) generate; fi
+
+.PHONY: migrate-up
+migrate-up: ## накатить миграции
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate up
+
+.PHONY: migrate-down
+migrate-down: ## откатить миграции
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate down
+
+.PHONY: migrate-status
+migrate-status: ## состояние миграций
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate status
 
 .PHONY: cover
 cover: ## покрытие в cover.out

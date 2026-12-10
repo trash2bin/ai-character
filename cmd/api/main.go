@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/trash2bin/ai-character/internal/config"
+	"github.com/trash2bin/ai-character/internal/db"
 	"github.com/trash2bin/ai-character/internal/obs"
 )
 
@@ -34,14 +35,22 @@ func run() error {
 		return err
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.HTTP.Addr,
-		Handler:           routes(log),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	pool, err := db.Open(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	log.Info("database ready", "max_conns", cfg.DB.MaxConns, "min_conns", cfg.DB.MinConns)
+
+	ready := readiness{db: pool, timeout: cfg.HTTP.ReadyTimeout, log: log}
+	srv := &http.Server{
+		Addr:              cfg.HTTP.Addr,
+		Handler:           routes(log, ready),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	errs := make(chan error, 1)
 	go func() {
@@ -63,13 +72,10 @@ func run() error {
 	return srv.Shutdown(shutdownCtx)
 }
 
-func routes(log *slog.Logger) http.Handler {
+func routes(log *slog.Logger, ready http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
+	mux.Handle("GET /healthz", liveness())
+	mux.Handle("GET /readyz", ready)
 	return withRequestLog(log, mux)
 }
 

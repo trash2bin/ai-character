@@ -80,6 +80,24 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 	}
 }
 
+func TestLoadDBRequiresOnlyDatabaseSettings(t *testing.T) {
+	cfg, err := LoadDB(lookupFrom(map[string]string{
+		"DATABASE_URL": "postgres://app:app@localhost:5439/app?sslmode=disable",
+	}))
+	if err != nil {
+		t.Fatalf("load db: %v", err)
+	}
+	if cfg.MaxConns != 8 || cfg.MinConns != 1 {
+		t.Fatalf("pool = %d/%d", cfg.MaxConns, cfg.MinConns)
+	}
+
+	if _, err := LoadDB(lookupFrom(map[string]string{})); err == nil {
+		t.Fatal("want error for missing DATABASE_URL")
+	} else if !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("error %q does not mention DATABASE_URL", err)
+	}
+}
+
 func TestSecretsAreMasked(t *testing.T) {
 	cfg, err := Load(lookupFrom(valid()))
 	if err != nil {
@@ -89,7 +107,7 @@ func TestSecretsAreMasked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	for _, leaked := range []string{"sk-secret-value", strings.Repeat("k", 32)} {
+	for _, leaked := range []string{"sk-secret-value", strings.Repeat("k", 32), "app:app@localhost"} {
 		if strings.Contains(string(raw), leaked) {
 			t.Fatalf("json contains secret: %s", raw)
 		}

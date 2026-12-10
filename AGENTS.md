@@ -1,6 +1,6 @@
 ## Контракты
 
-- Источник требований — спеки технология [OpenSpec][https://github.com/Fission-AI/OpenSpec?utm_source=chatgpt.com] точное: в `openspec/`; а также в скиллах
+- Источник требований — спеки технология [OpenSpec][https://github.com/Fission-AI/OpenSpec] точное: в `openspec/`; а также в скиллах
 - LLM недоверенны
 - `agentygo` подключается как внешний модуль и не знает о БД. Приложение отдаёт ядру `ToolProvider`, `InputGuard`, `store.*`, `PlanResolver`, `llm.Client`; подробнее в `../agentygo`
 - Решение, не зафиксированное в спеке, не считается принятым. Догадки в архитектуру не записываются
@@ -8,6 +8,10 @@
 - Go последней стабильной версии; `pgx`, `pg_query_go`, `encoding/json` как единственный сериализатор
 - Валидатор и аудит — ответственность приложения, не ядра агента
 - Изменения по ядру (`agentygo`) делаем по его `AGENTS.md` и перед изменениями там стоит уведомить
+
+## База
+
+- Схема и миграции отложены до релиза: `.sql` нет, на старте API миграции не катятся. Прокладка готова: `cmd/migrate`, goose с `embed.FS`, `sqlc.yaml`, пустые `internal/db/migrate/migrations` и `internal/db/queries`.
 
 ## Code Style
 

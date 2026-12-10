@@ -36,10 +36,11 @@ type Config struct {
 type HTTP struct {
 	Addr            string
 	ShutdownTimeout time.Duration
+	ReadyTimeout    time.Duration
 }
 
 type DB struct {
-	DSN            string
+	DSN            Secret
 	MaxConns       int32
 	MinConns       int32
 	ConnectTimeout time.Duration
@@ -94,13 +95,9 @@ func Load(lookup Lookup) (Config, error) {
 		HTTP: HTTP{
 			Addr:            r.str("HTTP_ADDR", ":8080"),
 			ShutdownTimeout: r.duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
+			ReadyTimeout:    r.duration("HTTP_READY_TIMEOUT", 2*time.Second),
 		},
-		DB: DB{
-			DSN:            r.required("DATABASE_URL"),
-			MaxConns:       int32(r.integer("DB_MAX_CONNS", 8)),
-			MinConns:       int32(r.integer("DB_MIN_CONNS", 1)),
-			ConnectTimeout: r.duration("DB_CONNECT_TIMEOUT", 5*time.Second),
-		},
+		DB: r.db(),
 		Auth: Auth{
 			CookieName: r.str("AUTH_COOKIE_NAME", "ch_uid"),
 			SignKey:    Secret(r.required("AUTH_SIGN_KEY")),
@@ -128,9 +125,8 @@ func Load(lookup Lookup) (Config, error) {
 	}
 
 	r.check(len([]byte(cfg.Auth.SignKey.Value())) >= 32, "AUTH_SIGN_KEY must be at least 32 bytes")
-	r.check(cfg.DB.MaxConns > 0, "DB_MAX_CONNS must be positive")
-	r.check(cfg.DB.MinConns >= 0 && cfg.DB.MinConns <= cfg.DB.MaxConns, "DB_MIN_CONNS must be between 0 and DB_MAX_CONNS")
 	r.check(cfg.HTTP.ShutdownTimeout > 0, "HTTP_SHUTDOWN_TIMEOUT must be positive")
+	r.check(cfg.HTTP.ReadyTimeout > 0, "HTTP_READY_TIMEOUT must be positive")
 	r.check(cfg.LLM.Timeout > 0, "LLM_TIMEOUT must be positive")
 	r.check(cfg.Auth.TTL > 0, "AUTH_COOKIE_TTL must be positive")
 	r.check(cfg.Compaction.SoftTokens > 0 && cfg.Compaction.SoftTokens < cfg.Compaction.HardTokens, "COMPACTION_SOFT_TOKENS must be positive and below COMPACTION_HARD_TOKENS")
@@ -150,6 +146,31 @@ func Load(lookup Lookup) (Config, error) {
 type reader struct {
 	lookup   Lookup
 	problems []string
+}
+
+// читает только настройки базы: команде миграций ключи LLM не нужны.
+func LoadDB(lookup Lookup) (DB, error) {
+	if lookup == nil {
+		return DB{}, errors.New("config: lookup is nil")
+	}
+	r := reader{lookup: lookup}
+	cfg := r.db()
+	if len(r.problems) > 0 {
+		return DB{}, fmt.Errorf("config: %s", strings.Join(r.problems, "; "))
+	}
+	return cfg, nil
+}
+
+func (r *reader) db() DB {
+	cfg := DB{
+		DSN:            Secret(r.required("DATABASE_URL")),
+		MaxConns:       int32(r.integer("DB_MAX_CONNS", 8)),
+		MinConns:       int32(r.integer("DB_MIN_CONNS", 1)),
+		ConnectTimeout: r.duration("DB_CONNECT_TIMEOUT", 5*time.Second),
+	}
+	r.check(cfg.MaxConns > 0, "DB_MAX_CONNS must be positive")
+	r.check(cfg.MinConns >= 0 && cfg.MinConns <= cfg.MaxConns, "DB_MIN_CONNS must be between 0 and DB_MAX_CONNS")
+	return cfg
 }
 
 func (r *reader) required(key string) string {
