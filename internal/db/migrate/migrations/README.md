@@ -10,6 +10,6 @@ CREATE TABLE example (id uuid PRIMARY KEY);
 DROP TABLE example;
 ```
 
-Пока файлов нет: схема появится вместе с реализациями store в задачах 3.1-3.3.
+Схема ядра лежит в `00001_kernel_schema.sql`: расширение `vector` ставится той же миграцией.
 Функции и `DO`-блоки требуют `-- +goose StatementBegin` / `StatementEnd`, после такой
 миграции нужно прогнать `make generate` и убедиться, что sqlc разобрал схему.

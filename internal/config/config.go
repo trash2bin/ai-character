@@ -31,6 +31,7 @@ type Config struct {
 	Auth       Auth
 	LLM        LLM
 	Compaction Compaction
+	Budget     Budget
 }
 
 type HTTP struct {
@@ -61,6 +62,14 @@ type LLM struct {
 	Timeout         time.Duration
 }
 
+type Budget struct {
+	MaxTurns     int
+	MaxToolCalls int
+	MaxCostUSD   float64
+	MaxDuration  time.Duration
+	Thinking     string
+}
+
 type Compaction struct {
 	HardTokens     int
 	SoftTokens     int
@@ -69,6 +78,8 @@ type Compaction struct {
 	TailTokens     int
 	MaxTurns       int
 }
+
+var thinkingLevels = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "max": true}
 
 type Lookup func(string) (string, bool)
 
@@ -120,6 +131,13 @@ func Load(lookup Lookup) (Config, error) {
 			TailTokens:     r.integer("COMPACTION_TAIL_TOKENS", 20000),
 			MaxTurns:       r.integer("COMPACTION_MAX_TURNS", 5),
 		},
+		Budget: Budget{
+			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
+			MaxToolCalls: r.integer("BUDGET_MAX_TOOL_CALLS", 50),
+			MaxCostUSD:   r.float("BUDGET_MAX_COST_USD", 0.5),
+			MaxDuration:  r.duration("BUDGET_MAX_DURATION", 10*time.Minute),
+			Thinking:     r.str("BUDGET_THINKING", "medium"),
+		},
 	}
 
 	if cfg.LLM.BackgroundModel == "" {
@@ -136,6 +154,11 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Compaction.IdleBeforeSoft > 0, "COMPACTION_IDLE_BEFORE_SOFT must be positive")
 	r.check(cfg.Compaction.TailMessages > 0 && cfg.Compaction.TailTokens > 0, "compaction tail limits must be positive")
 	r.check(cfg.Compaction.MaxTurns > 0, "COMPACTION_MAX_TURNS must be positive")
+	r.check(cfg.Budget.MaxTurns > 0, "BUDGET_MAX_TURNS must be positive")
+	r.check(cfg.Budget.MaxToolCalls > 0, "BUDGET_MAX_TOOL_CALLS must be positive")
+	r.check(cfg.Budget.MaxCostUSD > 0, "BUDGET_MAX_COST_USD must be positive")
+	r.check(cfg.Budget.MaxDuration > 0, "BUDGET_MAX_DURATION must be positive")
+	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")
 	}
@@ -213,6 +236,19 @@ func (r *reader) bytes(key string, fallback int64) int64 {
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		r.problems = append(r.problems, key+" must be a number of bytes")
+		return fallback
+	}
+	return n
+}
+
+func (r *reader) float(key string, fallback float64) float64 {
+	v, ok := r.lookup(key)
+	if !ok {
+		return fallback
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		r.problems = append(r.problems, key+" must be a number")
 		return fallback
 	}
 	return n
