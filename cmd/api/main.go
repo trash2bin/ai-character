@@ -1,5 +1,5 @@
 // Точка входа API: конфигурация, логгер, HTTP-сервер и завершение по сигналу.
-// run собирает зависимости, routes описывает маршруты.
+// run собирает зависимости и передаёт их в httpapi.Routes.
 package main
 
 import (
@@ -14,6 +14,7 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/db"
+	"github.com/trash2bin/ai-character/internal/httpapi"
 	"github.com/trash2bin/ai-character/internal/obs"
 )
 
@@ -45,10 +46,14 @@ func run() error {
 	defer pool.Close()
 	log.Info("database ready", "max_conns", cfg.DB.MaxConns, "min_conns", cfg.DB.MinConns)
 
-	ready := readiness{db: pool, timeout: cfg.HTTP.ReadyTimeout, log: log}
 	srv := &http.Server{
-		Addr:              cfg.HTTP.Addr,
-		Handler:           routes(log, ready),
+		Addr: cfg.HTTP.Addr,
+		Handler: httpapi.Routes(httpapi.Deps{
+			Log:          log,
+			Ready:        pool,
+			ReadyTimeout: cfg.HTTP.ReadyTimeout,
+			BodyLimit:    cfg.HTTP.BodyLimit,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -70,13 +75,6 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
-}
-
-func routes(log *slog.Logger, ready http.Handler) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("GET /healthz", liveness())
-	mux.Handle("GET /readyz", ready)
-	return withRequestLog(log, mux)
 }
 
 func envOr(key, fallback string) string {

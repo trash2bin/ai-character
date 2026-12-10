@@ -37,6 +37,7 @@ type HTTP struct {
 	Addr            string
 	ShutdownTimeout time.Duration
 	ReadyTimeout    time.Duration
+	BodyLimit       int64
 }
 
 type DB struct {
@@ -96,6 +97,7 @@ func Load(lookup Lookup) (Config, error) {
 			Addr:            r.str("HTTP_ADDR", ":8080"),
 			ShutdownTimeout: r.duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
 			ReadyTimeout:    r.duration("HTTP_READY_TIMEOUT", 2*time.Second),
+			BodyLimit:       r.bytes("HTTP_MAX_BODY_BYTES", 64<<10),
 		},
 		DB: r.db(),
 		Auth: Auth{
@@ -127,6 +129,7 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(len([]byte(cfg.Auth.SignKey.Value())) >= 32, "AUTH_SIGN_KEY must be at least 32 bytes")
 	r.check(cfg.HTTP.ShutdownTimeout > 0, "HTTP_SHUTDOWN_TIMEOUT must be positive")
 	r.check(cfg.HTTP.ReadyTimeout > 0, "HTTP_READY_TIMEOUT must be positive")
+	r.check(cfg.HTTP.BodyLimit > 0, "HTTP_MAX_BODY_BYTES must be positive")
 	r.check(cfg.LLM.Timeout > 0, "LLM_TIMEOUT must be positive")
 	r.check(cfg.Auth.TTL > 0, "AUTH_COOKIE_TTL must be positive")
 	r.check(cfg.Compaction.SoftTokens > 0 && cfg.Compaction.SoftTokens < cfg.Compaction.HardTokens, "COMPACTION_SOFT_TOKENS must be positive and below COMPACTION_HARD_TOKENS")
@@ -197,6 +200,19 @@ func (r *reader) integer(key string, fallback int) int {
 	n, err := strconv.Atoi(v)
 	if err != nil {
 		r.problems = append(r.problems, key+" must be an integer")
+		return fallback
+	}
+	return n
+}
+
+func (r *reader) bytes(key string, fallback int64) int64 {
+	v, ok := r.lookup(key)
+	if !ok {
+		return fallback
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		r.problems = append(r.problems, key+" must be a number of bytes")
 		return fallback
 	}
 	return n

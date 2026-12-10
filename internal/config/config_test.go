@@ -44,6 +44,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Compaction.IdleBeforeSoft != 30*time.Minute {
 		t.Fatalf("idle = %s", cfg.Compaction.IdleBeforeSoft)
 	}
+	if cfg.HTTP.BodyLimit != 64<<10 {
+		t.Fatalf("body limit = %d", cfg.HTTP.BodyLimit)
+	}
 }
 
 func TestLoadReportsEveryMissingKey(t *testing.T) {

@@ -30,7 +30,11 @@ func New(level string, w io.Writer) (*slog.Logger, error) {
 
 func WithRequest(ctx context.Context, l *slog.Logger, requestID string) (context.Context, *slog.Logger) {
 	l = l.With(slog.String("request_id", requestID))
-	return context.WithValue(ctx, requestKey{}, requestID), l
+	return WithRequestID(ctx, requestID), l
+}
+
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestKey{}, requestID)
 }
 
 func WithSession(l *slog.Logger, sessionID string) *slog.Logger {
