@@ -1,0 +1,103 @@
+// Тесты конфигурации: умолчания, перечень отсутствующих ключей, отказ на мусоре, маска секретов.
+// Работают на подставном Lookup, внешних сервисов не требуют.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func lookupFrom(pairs map[string]string) Lookup {
+	return func(key string) (string, bool) {
+		v, ok := pairs[key]
+		return v, ok
+	}
+}
+
+func valid() map[string]string {
+	return map[string]string{
+		"DATABASE_URL":   "postgres://app:app@localhost:5433/app?sslmode=disable",
+		"AUTH_SIGN_KEY":  strings.Repeat("k", 32),
+		"LLM_BASE_URL":   "https://api.example.com/v1",
+		"LLM_API_KEY":    "sk-secret-value",
+		"LLM_CHAT_MODEL": "chat-model",
+	}
+}
+
+func TestLoadAppliesDefaults(t *testing.T) {
+	cfg, err := Load(lookupFrom(valid()))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.HTTP.Addr != ":8080" {
+		t.Fatalf("addr = %q", cfg.HTTP.Addr)
+	}
+	if cfg.LLM.BackgroundModel != "chat-model" {
+		t.Fatalf("background model = %q", cfg.LLM.BackgroundModel)
+	}
+	if cfg.Compaction.HardTokens != 40000 || cfg.Compaction.SoftTokens != 30000 {
+		t.Fatalf("thresholds = %d/%d", cfg.Compaction.HardTokens, cfg.Compaction.SoftTokens)
+	}
+	if cfg.Compaction.IdleBeforeSoft != 30*time.Minute {
+		t.Fatalf("idle = %s", cfg.Compaction.IdleBeforeSoft)
+	}
+}
+
+func TestLoadReportsEveryMissingKey(t *testing.T) {
+	_, err := Load(lookupFrom(map[string]string{}))
+	if err == nil {
+		t.Fatal("want error")
+	}
+	for _, key := range []string{"DATABASE_URL", "AUTH_SIGN_KEY", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Fatalf("error %q does not mention %s", err, key)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidValues(t *testing.T) {
+	cases := map[string]map[string]string{
+		"short sign key":    {"AUTH_SIGN_KEY": "short"},
+		"bad integer":       {"DB_MAX_CONNS": "many"},
+		"bad duration":      {"LLM_TIMEOUT": "soon"},
+		"relative base url": {"LLM_BASE_URL": "api.example.com"},
+		"soft above hard":   {"COMPACTION_SOFT_TOKENS": "50000"},
+		"min above max":     {"DB_MIN_CONNS": "16"},
+	}
+	for name, patch := range cases {
+		t.Run(name, func(t *testing.T) {
+			env := valid()
+			for k, v := range patch {
+				env[k] = v
+			}
+			if _, err := Load(lookupFrom(env)); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+}
+
+func TestSecretsAreMasked(t *testing.T) {
+	cfg, err := Load(lookupFrom(valid()))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, leaked := range []string{"sk-secret-value", strings.Repeat("k", 32)} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("json contains secret: %s", raw)
+		}
+	}
+	if strings.Contains(fmt.Sprintf("%v", cfg), "sk-secret-value") {
+		t.Fatal("formatted config contains secret")
+	}
+	if cfg.LLM.APIKey.Value() != "sk-secret-value" {
+		t.Fatal("value accessor must return the real secret")
+	}
+}

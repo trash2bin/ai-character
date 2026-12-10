@@ -1,0 +1,201 @@
+// Конфигурация из окружения: группы параметров, маска секретов и валидация на старте.
+// Load собирает все проблемы разом, Secret не печатает реальное значение.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Secret печатается и сериализуется как маска, чтобы ключи не утекали в логи
+type Secret string
+
+const maskedSecret = "***"
+
+func (s Secret) String() string { return maskedSecret }
+
+func (s Secret) GoString() string { return maskedSecret }
+
+func (s Secret) MarshalJSON() ([]byte, error) { return []byte(`"` + maskedSecret + `"`), nil }
+
+func (s Secret) Value() string { return string(s) }
+
+type Config struct {
+	HTTP       HTTP
+	DB         DB
+	Auth       Auth
+	LLM        LLM
+	Compaction Compaction
+}
+
+type HTTP struct {
+	Addr            string
+	ShutdownTimeout time.Duration
+}
+
+type DB struct {
+	DSN            string
+	MaxConns       int32
+	MinConns       int32
+	ConnectTimeout time.Duration
+}
+
+type Auth struct {
+	CookieName string
+	SignKey    Secret
+	TTL        time.Duration
+}
+
+type LLM struct {
+	BaseURL         string
+	APIKey          Secret
+	ChatModel       string
+	BackgroundModel string
+	Timeout         time.Duration
+}
+
+type Compaction struct {
+	HardTokens     int
+	SoftTokens     int
+	IdleBeforeSoft time.Duration
+	TailMessages   int
+	TailTokens     int
+	MaxTurns       int
+}
+
+type Lookup func(string) (string, bool)
+
+func FromEnv() Lookup {
+	return func(key string) (string, bool) {
+		v, ok := os.LookupEnv(key)
+		if !ok {
+			return "", false
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "", false
+		}
+		return v, true
+	}
+}
+
+func Load(lookup Lookup) (Config, error) {
+	if lookup == nil {
+		return Config{}, errors.New("config: lookup is nil")
+	}
+	r := reader{lookup: lookup}
+
+	cfg := Config{
+		HTTP: HTTP{
+			Addr:            r.str("HTTP_ADDR", ":8080"),
+			ShutdownTimeout: r.duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
+		},
+		DB: DB{
+			DSN:            r.required("DATABASE_URL"),
+			MaxConns:       int32(r.integer("DB_MAX_CONNS", 8)),
+			MinConns:       int32(r.integer("DB_MIN_CONNS", 1)),
+			ConnectTimeout: r.duration("DB_CONNECT_TIMEOUT", 5*time.Second),
+		},
+		Auth: Auth{
+			CookieName: r.str("AUTH_COOKIE_NAME", "ch_uid"),
+			SignKey:    Secret(r.required("AUTH_SIGN_KEY")),
+			TTL:        r.duration("AUTH_COOKIE_TTL", 365*24*time.Hour),
+		},
+		LLM: LLM{
+			BaseURL:         r.required("LLM_BASE_URL"),
+			APIKey:          Secret(r.required("LLM_API_KEY")),
+			ChatModel:       r.required("LLM_CHAT_MODEL"),
+			BackgroundModel: r.str("LLM_BACKGROUND_MODEL", ""),
+			Timeout:         r.duration("LLM_TIMEOUT", 60*time.Second),
+		},
+		Compaction: Compaction{
+			HardTokens:     r.integer("COMPACTION_HARD_TOKENS", 40000),
+			SoftTokens:     r.integer("COMPACTION_SOFT_TOKENS", 30000),
+			IdleBeforeSoft: r.duration("COMPACTION_IDLE_BEFORE_SOFT", 30*time.Minute),
+			TailMessages:   r.integer("COMPACTION_TAIL_MESSAGES", 20),
+			TailTokens:     r.integer("COMPACTION_TAIL_TOKENS", 20000),
+			MaxTurns:       r.integer("COMPACTION_MAX_TURNS", 5),
+		},
+	}
+
+	if cfg.LLM.BackgroundModel == "" {
+		cfg.LLM.BackgroundModel = cfg.LLM.ChatModel
+	}
+
+	r.check(len([]byte(cfg.Auth.SignKey.Value())) >= 32, "AUTH_SIGN_KEY must be at least 32 bytes")
+	r.check(cfg.DB.MaxConns > 0, "DB_MAX_CONNS must be positive")
+	r.check(cfg.DB.MinConns >= 0 && cfg.DB.MinConns <= cfg.DB.MaxConns, "DB_MIN_CONNS must be between 0 and DB_MAX_CONNS")
+	r.check(cfg.HTTP.ShutdownTimeout > 0, "HTTP_SHUTDOWN_TIMEOUT must be positive")
+	r.check(cfg.LLM.Timeout > 0, "LLM_TIMEOUT must be positive")
+	r.check(cfg.Auth.TTL > 0, "AUTH_COOKIE_TTL must be positive")
+	r.check(cfg.Compaction.SoftTokens > 0 && cfg.Compaction.SoftTokens < cfg.Compaction.HardTokens, "COMPACTION_SOFT_TOKENS must be positive and below COMPACTION_HARD_TOKENS")
+	r.check(cfg.Compaction.IdleBeforeSoft > 0, "COMPACTION_IDLE_BEFORE_SOFT must be positive")
+	r.check(cfg.Compaction.TailMessages > 0 && cfg.Compaction.TailTokens > 0, "compaction tail limits must be positive")
+	r.check(cfg.Compaction.MaxTurns > 0, "COMPACTION_MAX_TURNS must be positive")
+	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
+		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")
+	}
+
+	if len(r.problems) > 0 {
+		return Config{}, fmt.Errorf("config: %s", strings.Join(r.problems, "; "))
+	}
+	return cfg, nil
+}
+
+type reader struct {
+	lookup   Lookup
+	problems []string
+}
+
+func (r *reader) required(key string) string {
+	v, ok := r.lookup(key)
+	if !ok {
+		r.problems = append(r.problems, key+" is required")
+		return ""
+	}
+	return v
+}
+
+func (r *reader) str(key, fallback string) string {
+	if v, ok := r.lookup(key); ok {
+		return v
+	}
+	return fallback
+}
+
+func (r *reader) integer(key string, fallback int) int {
+	v, ok := r.lookup(key)
+	if !ok {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		r.problems = append(r.problems, key+" must be an integer")
+		return fallback
+	}
+	return n
+}
+
+func (r *reader) duration(key string, fallback time.Duration) time.Duration {
+	v, ok := r.lookup(key)
+	if !ok {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		r.problems = append(r.problems, key+" must be a duration like 30m")
+		return fallback
+	}
+	return d
+}
+
+func (r *reader) check(ok bool, problem string) {
+	if !ok {
+		r.problems = append(r.problems, problem)
+	}
+}

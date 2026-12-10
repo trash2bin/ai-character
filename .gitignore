@@ -1,1 +1,7 @@
+bin/
+cover.out
+.env
+.env.local
+node_modules/
+dist/
 .pi
