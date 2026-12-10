@@ -19,6 +19,8 @@ type Deps struct {
 	BodyLimit    int64
 	// Identity необязателен: без него маршруты /api остаются без идентичности.
 	Identity *Identity
+	// Chat необязателен: без него маршрутов чата нет.
+	Chat Chat
 }
 
 func Routes(d Deps) http.Handler {
@@ -33,6 +35,13 @@ func Routes(d Deps) http.Handler {
 		identity.Log = d.Log
 		apiHandler = identity.with(api)
 	}
+	if d.Chat != nil {
+		api.mux.Handle("GET /api/conversations/{id}", d.conversationState())
+		api.mux.Handle("GET /api/conversations/{id}/messages", d.conversationMessages())
+		api.mux.Handle("POST /api/conversations/{id}/messages", d.sendMessage())
+		api.mux.Handle("GET /api/sessions/{id}/events", d.sessionEvents())
+		api.mux.Handle("POST /api/sessions/{id}/cancel", d.cancelSession())
+	}
 	mux.Handle("/api/", apiHandler)
 
 	router := &router{log: d.Log, mux: mux}
@@ -45,9 +54,9 @@ type router struct {
 }
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	handler, pattern := rt.mux.Handler(r)
-	if pattern != "" {
-		handler.ServeHTTP(w, r)
+	if _, pattern := rt.mux.Handler(r); pattern != "" {
+		// значения пути расставляет ServeHTTP, Handler отдаёт только совпадение
+		rt.mux.ServeHTTP(w, r)
 		return
 	}
 	// ServeMux отвечает на 404 и 405 одинаково: пустой pattern и текстовое тело

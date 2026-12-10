@@ -1,0 +1,276 @@
+// Ходы чата: приём реплики, поток событий сессии с догоном и отмена.
+// Держит буферы событий в памяти процесса, потому что ядро при переподключении отдаёт только новые события.
+package chat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/trash2bin/agentygo/agent"
+	"github.com/trash2bin/agentygo/core"
+	"github.com/trash2bin/agentygo/store"
+
+	"github.com/trash2bin/ai-character/internal/busy"
+)
+
+const (
+	// сколько событий держится для догона после обрыва.
+	BufferSize = 500
+
+	// сколько буфер живёт после завершения хода.
+	Retention = 10 * time.Minute
+
+	subscriberQueue = 256
+)
+
+var (
+	// диалог занят вложенным прогоном или у пользователя уже идёт сессия.
+	ErrBusy = errors.New("conversation is busy")
+
+	// запрос не прошёл проверку.
+	ErrValidation = errors.New("request is not valid")
+
+	// сессии нет в этом процессе: она завершилась и буфер уже вытеснен.
+	ErrNotFound = errors.New("session not found")
+)
+
+// подтверждение приёма реплики: дальше ход идёт потоком событий.
+type Turn struct {
+	ConversationID string `json:"conversation_id"`
+	SessionID      string `json:"session_id"`
+}
+
+// то, что транспорту нужно от ядра.
+type Agent interface {
+	Start(ctx context.Context, request core.StartRequest) (agent.Session, error)
+	Stop(ctx context.Context, sessionID string) error
+}
+
+// даёт создание диалога и историю для итогового текста.
+type Store interface {
+	CreateConversation(ctx context.Context, conversation core.Conversation) error
+	LoadConversation(ctx context.Context, conversationID string) (core.Conversation, error)
+	LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error)
+	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
+}
+
+// Message реплика истории в том виде, в каком её видит клиент.
+type Message struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// State состояние диалога: последняя сессия и признак занятости фоновым прогоном.
+type State struct {
+	ConversationID string `json:"conversation_id"`
+	SessionID      string `json:"session_id"`
+	Status         string `json:"status"`
+	Busy           bool   `json:"busy"`
+}
+
+type Service struct {
+	Agent        Agent
+	Store        Store
+	Busy         *busy.Set
+	Log          *slog.Logger
+	Front        string
+	SystemPrompt string
+	BufferSize   int
+	Retention    time.Duration
+
+	mu       sync.Mutex
+	sessions map[string]*record
+}
+
+type record struct {
+	buf            *buffer
+	userID         string
+	conversationID string
+}
+
+func (s *Service) Send(ctx context.Context, userID, conversationID, text string) (Turn, error) {
+	if userID == "" || conversationID == "" {
+		return Turn{}, fmt.Errorf("%w: user and conversation are required", ErrValidation)
+	}
+	if strings.TrimSpace(text) == "" {
+		return Turn{}, fmt.Errorf("%w: text is required", ErrValidation)
+	}
+	if s.Busy != nil && s.Busy.Is(conversationID) {
+		return Turn{}, ErrBusy
+	}
+	if err := s.Store.CreateConversation(ctx, core.Conversation{ID: conversationID, UserID: userID}); err != nil {
+		if errors.Is(err, store.ErrConversationOwned) {
+			return Turn{}, fmt.Errorf("%w: conversation belongs to another user", ErrNotFound)
+		}
+		return Turn{}, fmt.Errorf("create conversation: %w", err)
+	}
+	session, err := s.Agent.Start(ctx, core.StartRequest{
+		FrontID:        s.Front,
+		UserID:         userID,
+		ConversationID: conversationID,
+		SystemPrompt:   s.SystemPrompt,
+		Text:           text,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrActiveSession):
+			return Turn{}, ErrBusy
+		case errors.Is(err, agent.ErrConversationOwned):
+			return Turn{}, fmt.Errorf("%w: conversation belongs to another user", ErrNotFound)
+		}
+		return Turn{}, fmt.Errorf("start session: %w", err)
+	}
+
+	buf := newBuffer(s.BufferSize)
+	s.mu.Lock()
+	if s.sessions == nil {
+		s.sessions = map[string]*record{}
+	}
+	s.sessions[session.ID] = &record{buf: buf, userID: userID, conversationID: session.ConversationID}
+	s.mu.Unlock()
+	go s.drain(session.ID, buf, session.Events)
+
+	return Turn{ConversationID: session.ConversationID, SessionID: session.ID}, nil
+}
+
+// History отдаёт реплики диалога без служебных частей вызовов инструментов.
+func (s *Service) History(ctx context.Context, userID, conversationID string) ([]Message, error) {
+	if err := s.own(ctx, userID, conversationID); err != nil {
+		return nil, err
+	}
+	history, err := s.Store.LoadHistory(ctx, conversationID)
+	if err != nil {
+		return nil, fmt.Errorf("load history: %w", err)
+	}
+	messages := make([]Message, 0, len(history))
+	for _, message := range history {
+		var text strings.Builder
+		for _, part := range message.Parts {
+			text.WriteString(part.Text)
+		}
+		if text.Len() == 0 {
+			continue
+		}
+		messages = append(messages, Message{Role: string(message.Role), Text: text.String()})
+	}
+	return messages, nil
+}
+
+// State отдаёт последнюю сессию диалога: по ней клиент восстанавливает экран.
+func (s *Service) State(ctx context.Context, userID, conversationID string) (State, error) {
+	if err := s.own(ctx, userID, conversationID); err != nil {
+		return State{}, err
+	}
+	state := State{ConversationID: conversationID}
+	if s.Busy != nil {
+		state.Busy = s.Busy.Is(conversationID)
+	}
+	session, err := s.Store.LatestSession(ctx, conversationID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return state, nil
+		}
+		return State{}, fmt.Errorf("load latest session: %w", err)
+	}
+	state.SessionID = session.ID
+	state.Status = string(session.Status)
+	return state, nil
+}
+
+func (s *Service) own(ctx context.Context, userID, conversationID string) error {
+	if userID == "" || conversationID == "" {
+		return fmt.Errorf("%w: user and conversation are required", ErrValidation)
+	}
+	conversation, err := s.Store.LoadConversation(ctx, conversationID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("load conversation: %w", err)
+	}
+	if conversation.UserID != userID {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// отдаёт пропущенное после after и живые события; reset значит, что пропуск восстановить нельзя.
+func (s *Service) Subscribe(sessionID string, after uint64) ([]Event, *Subscriber, bool, error) {
+	rec, ok := s.record(sessionID)
+	if !ok {
+		return nil, nil, false, ErrNotFound
+	}
+	replay, sub, reset := rec.buf.subscribe(after)
+	return replay, sub, reset, nil
+}
+
+// останавливает ход; чужую сессию отменить нельзя.
+func (s *Service) Cancel(ctx context.Context, userID, sessionID string) error {
+	rec, ok := s.record(sessionID)
+	if !ok || rec.userID != userID {
+		return ErrNotFound
+	}
+	if err := s.Agent.Stop(ctx, sessionID); err != nil {
+		if errors.Is(err, agent.ErrSessionNotFound) || errors.Is(err, agent.ErrSessionFinished) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("stop session: %w", err)
+	}
+	return nil
+}
+
+// отдаёт последний ответ персонажа из истории: он заменяет потерянный поток.
+func (s *Service) FinalText(ctx context.Context, sessionID string) (string, error) {
+	rec, ok := s.record(sessionID)
+	if !ok {
+		return "", ErrNotFound
+	}
+	history, err := s.Store.LoadHistory(ctx, rec.conversationID)
+	if err != nil {
+		return "", fmt.Errorf("load history: %w", err)
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role != core.RoleAssistant {
+			continue
+		}
+		var text strings.Builder
+		for _, part := range history[i].Parts {
+			text.WriteString(part.Text)
+		}
+		if text.Len() > 0 {
+			return text.String(), nil
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) drain(sessionID string, buf *buffer, events <-chan core.Event) {
+	for event := range events {
+		buf.publish(event)
+	}
+	buf.close()
+	time.AfterFunc(s.retention(), func() {
+		s.mu.Lock()
+		delete(s.sessions, sessionID)
+		s.mu.Unlock()
+	})
+}
+
+func (s *Service) record(sessionID string) (*record, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.sessions[sessionID]
+	return rec, ok
+}
+
+func (s *Service) retention() time.Duration {
+	if s.Retention <= 0 {
+		return Retention
+	}
+	return s.Retention
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	agenttools "github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/ai-character/internal/busy"
 	"github.com/trash2bin/ai-character/internal/tools"
 )
 
@@ -109,11 +110,17 @@ type Runner struct {
 	Front    string
 	Registry *Registry
 	Logger   *slog.Logger
+	// Busy помечает видимый диалог на время прогона, чтобы транспорт отклонял реплики.
+	Busy *busy.Set
 }
 
 func (r *Runner) Run(ctx context.Context, spec Spec) (json.RawMessage, error) {
 	if spec.Kind == "" || spec.ConversationID == "" {
 		return nil, errors.New("job kind and conversation id are required")
+	}
+	if r.Busy != nil {
+		r.Busy.Enter(spec.ConversationID)
+		defer r.Busy.Leave(spec.ConversationID)
 	}
 	collector := &Collector{}
 	builders := append([]tools.Builder{resultBuilder(spec.Result, collector)}, spec.Extra...)

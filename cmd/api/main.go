@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -65,8 +66,11 @@ func run() error {
 			ReadyTimeout: cfg.HTTP.ReadyTimeout,
 			BodyLimit:    cfg.HTTP.BodyLimit,
 			Identity:     &httpapi.Identity{Signer: signer, Users: built.Store},
+			Chat:         built.Chat,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
+		// контекст запроса рвётся вместе с сигналом, иначе открытый поток событий держит Shutdown
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	errs := make(chan error, 1)

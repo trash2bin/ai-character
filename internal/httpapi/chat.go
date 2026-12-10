@@ -1,0 +1,238 @@
+// Маршруты чата: приём реплики, поток событий сессии и отмена хода.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/trash2bin/agentygo/core"
+
+	"github.com/trash2bin/ai-character/internal/auth"
+	"github.com/trash2bin/ai-character/internal/chat"
+)
+
+const (
+	sseHeartbeat = 15 * time.Second
+	lastEventID  = "Last-Event-ID"
+
+	// транспортное событие: поток потерян, состояние надо перезагрузить.
+	resetEventKind core.EventKind = "reset"
+)
+
+// то, что транспорт просит у сервиса ходов.
+type Chat interface {
+	Send(ctx context.Context, userID, conversationID, text string) (chat.Turn, error)
+	Subscribe(sessionID string, after uint64) ([]chat.Event, *chat.Subscriber, bool, error)
+	Cancel(ctx context.Context, userID, sessionID string) error
+	FinalText(ctx context.Context, sessionID string) (string, error)
+	History(ctx context.Context, userID, conversationID string) ([]chat.Message, error)
+	State(ctx context.Context, userID, conversationID string) (chat.State, error)
+}
+
+type historyResponse struct {
+	ConversationID string         `json:"conversation_id"`
+	Messages       []chat.Message `json:"messages"`
+}
+
+type sendRequest struct {
+	Text string `json:"text"`
+}
+
+func (d Deps) sendMessage() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		var body sendRequest
+		if err := DecodeJSON(r, &body); err != nil {
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		turn, err := d.Chat.Send(r.Context(), userID, r.PathValue("id"), body.Text)
+		if err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+		WriteJSON(w, http.StatusCreated, turn)
+	}
+}
+
+func (d Deps) sessionEvents() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sessionID := r.PathValue("id")
+		after, err := parseLastEventID(r)
+		if err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+		replay, sub, reset, err := d.Chat.Subscribe(sessionID, after)
+		if err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		stream := &sseWriter{w: w, rc: http.NewResponseController(w)}
+
+		if reset {
+			d.writeReset(r, stream, sessionID)
+		}
+		for _, event := range replay {
+			if !stream.event(event) {
+				return
+			}
+		}
+		if sub == nil {
+			return
+		}
+		defer sub.Close()
+
+		heartbeat := time.NewTicker(sseHeartbeat)
+		defer heartbeat.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case event, open := <-sub.Events():
+				if !open {
+					if sub.Gapped() {
+						d.writeReset(r, stream, sessionID)
+					}
+					return
+				}
+				if !stream.event(event) {
+					return
+				}
+			case <-heartbeat.C:
+				if !stream.comment("ping") {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (d Deps) conversationMessages() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		conversationID := r.PathValue("id")
+		messages, err := d.Chat.History(r.Context(), userID, conversationID)
+		if err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+		WriteJSON(w, http.StatusOK, historyResponse{ConversationID: conversationID, Messages: messages})
+	}
+}
+
+func (d Deps) conversationState() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		state, err := d.Chat.State(r.Context(), userID, r.PathValue("id"))
+		if err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+		WriteJSON(w, http.StatusOK, state)
+	}
+}
+
+func (d Deps) cancelSession() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		if err := d.Chat.Cancel(r.Context(), userID, r.PathValue("id")); err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// отдаёт признак перезагрузки состояния вместе с итоговым текстом из истории.
+func (d Deps) writeReset(r *http.Request, stream *sseWriter, sessionID string) {
+	text, err := d.Chat.FinalText(r.Context(), sessionID)
+	if err != nil {
+		d.Log.Warn("reset without final text", "session_id", sessionID, "error", err)
+	}
+	stream.event(chat.Event{Data: core.Event{
+		SessionID: sessionID,
+		Kind:      resetEventKind,
+		Text:      text,
+	}})
+}
+
+func chatError(err error) error {
+	switch {
+	case errors.Is(err, chat.ErrBusy):
+		return Busy("диалог занят фоновой работой")
+	case errors.Is(err, chat.ErrValidation):
+		return Validation("реплика не прошла проверку")
+	case errors.Is(err, chat.ErrNotFound):
+		return NotFound()
+	}
+	return err
+}
+
+func parseLastEventID(r *http.Request) (uint64, error) {
+	value := r.Header.Get(lastEventID)
+	if value == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%w: Last-Event-ID is not a number", chat.ErrValidation)
+	}
+	return id, nil
+}
+
+type sseWriter struct {
+	w  http.ResponseWriter
+	rc *http.ResponseController
+}
+
+func (s *sseWriter) event(event chat.Event) bool {
+	payload, err := json.Marshal(event.Data)
+	if err != nil {
+		return false
+	}
+	// у собственных событий транспорта идентификатора нет: продолжать с них нельзя
+	prefix := ""
+	if event.ID > 0 {
+		prefix = fmt.Sprintf("id: %d\n", event.ID)
+	}
+	_, err = fmt.Fprintf(s.w, "%sevent: %s\ndata: %s\n\n", prefix, event.Data.Kind, payload)
+	if err != nil {
+		return false
+	}
+	return s.rc.Flush() == nil
+}
+
+func (s *sseWriter) comment(text string) bool {
+	if _, err := fmt.Fprintf(s.w, ": %s\n\n", text); err != nil {
+		return false
+	}
+	return s.rc.Flush() == nil
+}

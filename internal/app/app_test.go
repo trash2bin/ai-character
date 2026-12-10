@@ -4,13 +4,16 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/llm"
 
+	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
 	"github.com/trash2bin/ai-character/internal/jobs"
@@ -177,5 +180,145 @@ func TestJobRunLeavesVisibleConversationAlone(t *testing.T) {
 	}
 	if len(conversations) != 1 {
 		t.Fatalf("job conversations = %d, want its own one", len(conversations))
+	}
+}
+
+// blockingClient держит провайдер, пока тест не убедится, что реплика уже в истории.
+type blockingClient struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *blockingClient) Stream(ctx context.Context, _ llm.Request, _ func(llm.StreamEvent) error) (llm.Response, error) {
+	c.once.Do(func() { close(c.started) })
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+		return llm.Response{}, ctx.Err()
+	}
+	return llm.Response{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "привет"}}}}, nil
+}
+
+func TestChatTurnSavesReplyBeforeGeneration(t *testing.T) {
+	model := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	built := newTestApp(t, model)
+	ctx := context.Background()
+
+	turn, err := built.Chat.Send(ctx, "u-chat", "c-chat", "здравствуй")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	select {
+	case <-model.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("provider was never called")
+	}
+	history, err := built.Store.LoadHistory(ctx, turn.ConversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	if len(history) != 1 || history[0].Role != core.RoleUser {
+		t.Fatalf("history while generating = %+v, want the user line only", history)
+	}
+
+	close(model.release)
+	waitForTurn(t, built, turn.SessionID)
+	history, err = built.Store.LoadHistory(ctx, turn.ConversationID)
+	if err != nil {
+		t.Fatalf("load history after the turn: %v", err)
+	}
+	if len(history) != 2 || history[1].Role != core.RoleAssistant {
+		t.Fatalf("history after the turn = %+v", history)
+	}
+}
+
+func TestChatTurnKeepsReplyWhenProviderFails(t *testing.T) {
+	built := newTestApp(t, &llm.ScriptedClient{})
+	ctx := context.Background()
+
+	turn, err := built.Chat.Send(ctx, "u-fail", "c-fail", "здравствуй")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(t, built, turn.SessionID)
+	history, err := built.Store.LoadHistory(ctx, turn.ConversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	if len(history) != 1 || history[0].Role != core.RoleUser {
+		t.Fatalf("history = %+v, want the reply kept", history)
+	}
+}
+
+func TestChatTurnIsRefusedWhileJobRuns(t *testing.T) {
+	built := newTestApp(t, &llm.ScriptedClient{})
+	built.Jobs.Busy.Enter("c-busy")
+	defer built.Jobs.Busy.Leave("c-busy")
+
+	if _, err := built.Chat.Send(context.Background(), "u-1", "c-busy", "привет"); !errors.Is(err, chat.ErrBusy) {
+		t.Fatalf("err = %v, want busy", err)
+	}
+	built.Jobs.Busy.Leave("c-busy")
+	if _, err := built.Chat.Send(context.Background(), "u-2", "c-busy", "привет"); err != nil {
+		t.Fatalf("send after the job: %v", err)
+	}
+}
+
+func waitForTurn(t *testing.T, built *App, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		state, err := built.Store.LoadState(context.Background(), sessionID)
+		if err != nil {
+			t.Fatalf("load state: %v", err)
+		}
+		if state.Status != core.StatusRunning && state.Status != core.StatusWaiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s did not finish", sessionID)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestChatReadsRestoreConversation(t *testing.T) {
+	model := &llm.ScriptedClient{
+		Responses: []llm.Response{{
+			Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "привет"}}},
+		}},
+		Events: [][]llm.StreamEvent{{{Kind: core.EventText, Text: "привет"}}},
+	}
+	built := newTestApp(t, model)
+	ctx := context.Background()
+
+	turn, err := built.Chat.Send(ctx, "u-read", "c-read", "здравствуй")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(t, built, turn.SessionID)
+
+	messages, err := built.Chat.History(ctx, "u-read", "c-read")
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(messages) != 2 || messages[0].Text != "здравствуй" || messages[1].Text != "привет" {
+		t.Fatalf("messages = %+v", messages)
+	}
+
+	state, err := built.Chat.State(ctx, "u-read", "c-read")
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if state.SessionID != turn.SessionID || state.Status != string(core.StatusSucceeded) {
+		t.Fatalf("state = %+v", state)
+	}
+
+	if _, err := built.Chat.History(ctx, "u-other", "c-read"); !errors.Is(err, chat.ErrNotFound) {
+		t.Fatalf("foreign history err = %v", err)
+	}
+	if _, err := built.Chat.State(ctx, "u-other", "c-read"); !errors.Is(err, chat.ErrNotFound) {
+		t.Fatalf("foreign state err = %v", err)
 	}
 }

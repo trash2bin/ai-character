@@ -12,6 +12,8 @@ import (
 	"github.com/trash2bin/agentygo/meter"
 	agenttools "github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/ai-character/internal/busy"
+	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
 	"github.com/trash2bin/ai-character/internal/llmclient"
@@ -38,6 +40,7 @@ type Deps struct {
 type App struct {
 	Service *agent.Service
 	Jobs    *jobs.Runner
+	Chat    *chat.Service
 	Store   *pgstore.Store
 }
 
@@ -94,8 +97,18 @@ func New(deps Deps) (*App, error) {
 	if err := jobService.RegisterFront(FrontID); err != nil {
 		return nil, fmt.Errorf("app: register job front: %w", err)
 	}
-	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log}
-	return &App{Service: service, Jobs: runner, Store: storage}, nil
+	busySet := busy.New()
+	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
+	turns := &chat.Service{
+		Agent:      service,
+		Store:      storage,
+		Busy:       busySet,
+		Log:        deps.Log,
+		Front:      FrontID,
+		BufferSize: chat.BufferSize,
+		Retention:  chat.Retention,
+	}
+	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage}, nil
 }
 
 func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Router, error) {
