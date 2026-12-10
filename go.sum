@@ -39,8 +39,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/trash2bin/agentygo v0.1.0 h1:iasYVLVztMmQyVOOHTZ8MNGb9g2w+xs/YEuWK5OMDUk=
-github.com/trash2bin/agentygo v0.1.0/go.mod h1:S7My2kjDR2ghoAEBNyPdvVCe75aM5GyGYQ8MV4ZgSS8=
+github.com/trash2bin/agentygo v0.1.2 h1:veO4WLLHRCT3BcvedJUmRT2lu2WNVk1YYp8eR3SVygI=
+github.com/trash2bin/agentygo v0.1.2/go.mod h1:S7My2kjDR2ghoAEBNyPdvVCe75aM5GyGYQ8MV4ZgSS8=
 go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=
 go.uber.org/multierr v1.11.0/go.mod h1:20+QtiLqy0Nd6FdQB9TLXag12DsQkrbs3htMFfDN80Y=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
