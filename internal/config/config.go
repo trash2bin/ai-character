@@ -60,6 +60,9 @@ type LLM struct {
 	ChatModel       string
 	BackgroundModel string
 	Timeout         time.Duration
+	// цены нужны бюджету по стоимости; ноль означает «провайдер не тарифицирует»
+	InputPerMillion  float64
+	OutputPerMillion float64
 }
 
 type Budget struct {
@@ -117,11 +120,13 @@ func Load(lookup Lookup) (Config, error) {
 			TTL:        r.duration("AUTH_COOKIE_TTL", 365*24*time.Hour),
 		},
 		LLM: LLM{
-			BaseURL:         r.required("LLM_BASE_URL"),
-			APIKey:          Secret(r.required("LLM_API_KEY")),
-			ChatModel:       r.required("LLM_CHAT_MODEL"),
-			BackgroundModel: r.str("LLM_BACKGROUND_MODEL", ""),
-			Timeout:         r.duration("LLM_TIMEOUT", 60*time.Second),
+			BaseURL:          r.required("LLM_BASE_URL"),
+			APIKey:           Secret(r.required("LLM_API_KEY")),
+			ChatModel:        r.required("LLM_CHAT_MODEL"),
+			BackgroundModel:  r.str("LLM_BACKGROUND_MODEL", ""),
+			Timeout:          r.duration("LLM_TIMEOUT", 60*time.Second),
+			InputPerMillion:  r.float("LLM_INPUT_PER_MILLION", 0),
+			OutputPerMillion: r.float("LLM_OUTPUT_PER_MILLION", 0),
 		},
 		Compaction: Compaction{
 			HardTokens:     r.integer("COMPACTION_HARD_TOKENS", 40000),
@@ -149,6 +154,8 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.HTTP.ReadyTimeout > 0, "HTTP_READY_TIMEOUT must be positive")
 	r.check(cfg.HTTP.BodyLimit > 0, "HTTP_MAX_BODY_BYTES must be positive")
 	r.check(cfg.LLM.Timeout > 0, "LLM_TIMEOUT must be positive")
+	r.check(cfg.LLM.InputPerMillion >= 0, "LLM_INPUT_PER_MILLION cannot be negative")
+	r.check(cfg.LLM.OutputPerMillion >= 0, "LLM_OUTPUT_PER_MILLION cannot be negative")
 	r.check(cfg.Auth.TTL > 0, "AUTH_COOKIE_TTL must be positive")
 	r.check(cfg.Compaction.SoftTokens > 0 && cfg.Compaction.SoftTokens < cfg.Compaction.HardTokens, "COMPACTION_SOFT_TOKENS must be positive and below COMPACTION_HARD_TOKENS")
 	r.check(cfg.Compaction.IdleBeforeSoft > 0, "COMPACTION_IDLE_BEFORE_SOFT must be positive")
