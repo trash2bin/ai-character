@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/trash2bin/agentygo v0.1.2
+	github.com/trash2bin/agentygo v0.1.3
 )
 
 require (
