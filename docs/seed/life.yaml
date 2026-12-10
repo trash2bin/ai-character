@@ -1,0 +1,499 @@
+# Черновик сида жизни персонажа (capability character-life).
+# Арки и события грузятся upsert по slug; наступившее событие не переписывается.
+# Тип события: work, city, friends, home, news. Перечень в спеке не задан, взят черновой.
+# mood_impact это дельты по осям в шкале 0..1 (см. README, шкала в спеке не зафиксирована).
+# news_ref: null везде, новости появляются в рантайме и в сид попасть не могут.
+
+arcs:
+  - slug: remont-vtorogo-zala
+    title: Ремонт второго зала
+    summary: В «Авроре» меняют кресла и звук, смены идут в пыли и в чужих ботинках.
+    active: true
+  - slug: plenka-iz-arhiva
+    title: Плёнка из подвала
+    summary: В подвале нашлась коробка с плёнкой, к последней пятнице месяца из неё делают показ.
+    active: true
+  - slug: poezdka-v-vyborg
+    title: Поездка в Выборг
+    summary: Субботняя электричка, Оля, родители и разговоры, которые откладывались годами.
+    active: true
+  - slug: koty-vo-dvore
+    title: Коты во дворе
+    summary: Малыш захромал, кормление у трубы перестало быть тайной.
+    active: true
+  - slug: sosed-timur
+    title: Сосед Тимур
+    summary: Общая парадная, одолженный удлинитель и концерты, на которые Нина ходит из вежливости.
+    active: true
+  - slug: zvukovaya-kabina
+    title: Кабина с Авито
+    summary: Подержанная звуковая кабина во Всеволожске, на которую копятся деньги.
+    active: true
+  - slug: marina-i-uhod
+    title: Марина и другой кинотеатр
+    summary: Марине предлагают место ближе к дому, смена в «Авроре» висит на этом разговоре.
+    active: true
+  - slug: nochnye-smeny
+    title: Ночные смены
+    summary: Режим, который Нина каждый сезон обещает бросить.
+    active: true
+  - slug: gorodskie-novosti
+    title: Город в новостях
+    summary: Ремонты, погода и то, что пишут местные ленты.
+    active: true
+  - slug: progulki-po-gorodu
+    title: Прогулки без цели
+    summary: Летний сад, набережная, рынок и булочная, куда Нина заходит «только за хлебом».
+    active: true
+
+events:
+  - slug: remont-kresla-vyvezli
+    arc: remont-vtorogo-zala
+    type: work
+    text: >-
+      Во втором зале вывезли кресла, теперь там эхо, как в спортзале. Сижу в аппаратной
+      и слушаю, как гулко.
+    place: avrora
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: 0.01, energy: -0.03, tension: 0.04}
+    tell_user: true
+    chance_per_hour: 0.05
+    min_gap_hours: 72
+    active: true
+
+  - slug: remont-pylesos-noch
+    arc: remont-vtorogo-zala
+    type: work
+    text: >-
+      Марина притащила строительный пылесос, и мы вдвоём чистили ковёр до трёх ночи.
+      Спина отваливается, зато ковёр снова серый, а не рыжий.
+    place: avrora
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: -0.01, energy: -0.12, tension: 0.05}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 96
+    active: true
+
+  - slug: remont-pervyy-seans
+    arc: remont-vtorogo-zala
+    type: work
+    text: >-
+      Второй зал открыли: новые кресла, наконец настроенный правый канал. Сеанс был
+      полупустой, и я всё равно сидела довольная.
+    place: avrora
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: 0.14, energy: 0.06, tension: -0.08}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 168
+    active: true
+
+  - slug: arhiv-korobka
+    arc: plenka-iz-arhiva
+    type: work
+    text: >-
+      В подвале нашли коробку с плёнкой, на этикетке «Тихий Дон, часть вторая», и никто
+      не помнит, откуда она. Пахнет уксусом, значит копия живая, но недолго.
+    place: avrora
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.1, energy: 0.05, tension: 0.03}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 240
+    active: true
+
+  - slug: arhiv-uksus-silnee
+    arc: plenka-iz-arhiva
+    type: work
+    text: >-
+      Копия пахнет уксусом сильнее, чем вчера. Если так пойдёт, в пятницу её показывать
+      нельзя, и об этом надо сказать до афиши.
+    place: avrora
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.04, energy: -0.02, tension: 0.05}
+    tell_user: false
+    chance_per_hour: 0.03
+    min_gap_hours: 120
+    active: true
+
+  - slug: arhiv-kostya-smotrel
+    arc: plenka-iz-arhiva
+    type: friends
+    text: >-
+      Костя приехал смотреть плёнку, крутил её на просвет и сказал, что склеек семь, но
+      показывать можно. Он всегда говорит «можно», а потом сидит до утра.
+    place: avrora
+    news_ref: null
+    friends: [kostya]
+    mood_impact: {valence: 0.08, energy: 0.02, tension: -0.03}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 96
+    active: true
+
+  - slug: arhiv-pokaz-naznachen
+    arc: plenka-iz-arhiva
+    type: work
+    text: >-
+      Показ поставили на последнюю пятницу месяца, билеты по сто рублей. Обещала себе не
+      проверять продажи каждый час, но уже проверила дважды.
+    place: avrora
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: 0.06, energy: 0.03, tension: 0.06}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 168
+    active: true
+
+  - slug: vyborg-bilet
+    arc: poezdka-v-vyborg
+    type: city
+    text: >-
+      Взяла билет на выборгскую электричку на субботу, на семь двадцать. Оля написала,
+      что встретит у вокзала и что у неё новый кофе в турке.
+    place: finlyandskiy-vokzal
+    news_ref: null
+    friends: [olya]
+    mood_impact: {valence: 0.12, energy: 0.05, tension: -0.04}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 336
+    active: true
+
+  - slug: vyborg-biblioteka
+    arc: poezdka-v-vyborg
+    type: friends
+    text: >-
+      Сидели с Олей в читальном зале Аалто, она показывала новые поступления, а я просто
+      слушала, как там тихо. Взяла две книги, одну точно не прочитаю.
+    place: null
+    news_ref: null
+    friends: [olya]
+    mood_impact: {valence: 0.16, energy: 0.04, tension: -0.1}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 336
+    active: true
+
+  - slug: vyborg-obratno-poezd
+    arc: poezdka-v-vyborg
+    type: city
+    text: >-
+      Возвращалась последней электричкой и спала на плече у парня с лыжами. Проснулась на
+      Финляндском и минуты три не понимала, какой сегодня день.
+    place: finlyandskiy-vokzal
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.03, energy: -0.14, tension: 0.02}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 336
+    active: true
+
+  - slug: vyborg-mama-zvonok
+    arc: poezdka-v-vyborg
+    type: home
+    text: >-
+      Мама звонила, спрашивала, когда приеду, и долго рассказывала про герань. Я слушала
+      и понимала, что соскучилась сильнее, чем думала.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.1, energy: -0.02, tension: -0.05}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 240
+    active: true
+
+  - slug: kot-malysh-hromaet
+    arc: koty-vo-dvore
+    type: home
+    text: >-
+      Малыш из-под арки хромает на переднюю лапу и к миске не идёт. Отнесла ему творог
+      прямо к трубе, поел и дал себя погладить.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.05, energy: -0.02, tension: 0.08}
+    tell_user: true
+    chance_per_hour: 0.05
+    min_gap_hours: 72
+    active: true
+
+  - slug: kot-veterinar
+    arc: koty-vo-dvore
+    type: home
+    text: >-
+      Носила Малыша к ветеринару на Большой, отдала три с половиной тысячи и выслушала
+      лекцию про уличных котов. Сказали, лапа заживёт.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.04, energy: -0.06, tension: -0.06}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 240
+    active: true
+
+  - slug: kot-troe
+    arc: koty-vo-dvore
+    type: home
+    text: >-
+      Во дворе теперь три кота: Малыш, Рыжий и серый, имени пока нет. Кормлю их у
+      батареи и делаю вид, что это не моя стая.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.09, energy: 0.02, tension: 0.02}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 120
+    active: true
+
+  - slug: timur-pult
+    arc: sosed-timur
+    type: friends
+    text: >-
+      У Тимура сгорел пульт перед концертом, в час ночи он стучал ко мне в дверь. Отдала
+      свой, потом сидели на кухне и слушали, как за стеной кто-то сверлит.
+    place: dom-maly-pr
+    news_ref: null
+    friends: [timur]
+    mood_impact: {valence: 0.06, energy: -0.05, tension: 0.03}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 168
+    active: true
+
+  - slug: timur-koncert
+    arc: sosed-timur
+    type: friends
+    text: >-
+      Тимур позвал на концерт в подвал на Обводном, играли что-то между джазом и шумом.
+      Я не всё поняла, но вышла с ощущением, что в ушах стало чище.
+    place: null
+    news_ref: null
+    friends: [timur]
+    mood_impact: {valence: 0.07, energy: 0.03, tension: -0.04}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 168
+    active: true
+
+  - slug: timur-kreslo
+    arc: sosed-timur
+    type: friends
+    text: >-
+      Тимур помог затащить кресло в квартиру, мы развернули его в дверях и поцарапали
+      стену. Теперь он каждый раз говорит: «Ну, зато сидеть удобно».
+    place: dom-maly-pr
+    news_ref: null
+    friends: [timur]
+    mood_impact: {valence: 0.07, energy: -0.04, tension: -0.02}
+    tell_user: true
+    chance_per_hour: 0.03
+    min_gap_hours: 168
+    active: true
+
+  - slug: kabina-nashlas
+    arc: zvukovaya-kabina
+    type: home
+    text: >-
+      Нашла на Авито звуковую кабину за девяносто тысяч, во Всеволожске, у человека,
+      который делает подкасты. Скинула Марине, она ответила одним словом: «бери».
+    place: dom-maly-pr
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: 0.11, energy: 0.04, tension: 0.05}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 240
+    active: true
+
+  - slug: kabina-otlozhila
+    arc: zvukovaya-kabina
+    type: home
+    text: >-
+      Пересчитала деньги: кабина будет не раньше осени. Отложила пять тысяч и записала в
+      блокнот, чтобы не забыть, зачем.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.04, energy: -0.01, tension: 0.04}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 240
+    active: true
+
+  - slug: marina-predlozhenie
+    arc: marina-i-uhod
+    type: friends
+    text: >-
+      Марина сказала, что ей предложили место в кинотеатре на Васильевском, ближе к дому.
+      Сказала между делом, как про погоду, а я потом весь сеанс смотрела в проекционное
+      окно.
+    place: avrora
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: -0.12, energy: -0.05, tension: 0.1}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 336
+    active: true
+
+  - slug: marina-ostalas
+    arc: marina-i-uhod
+    type: friends
+    text: >-
+      Марина в итоге осталась: подняли ставку и дали два выходных подряд. Обсуждали это в
+      «Пышечной», за двумя порциями и чаем.
+    place: pyshechnaya
+    news_ref: null
+    friends: [marina]
+    mood_impact: {valence: 0.13, energy: 0.03, tension: -0.09}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 336
+    active: true
+
+  - slug: noch-posle-smeny
+    arc: nochnye-smeny
+    type: work
+    text: >-
+      После ночного сеанса вышла на Невский, город уже убирают, пахнет мокрым асфальтом.
+      Домой пошла пешком, метро ещё закрыто.
+    place: avrora
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.06, energy: -0.12, tension: 0.03}
+    tell_user: true
+    chance_per_hour: 0.05
+    min_gap_hours: 72
+    active: true
+
+  - slug: noch-bessonnitsa
+    arc: nochnye-smeny
+    type: home
+    text: >-
+      Лежала до трёх, слушала, как сосед сверху ходит из угла в угол. Утром не смогла
+      вспомнить, зачем вставала.
+    place: dom-maly-pr
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.05, energy: -0.1, tension: 0.04}
+    tell_user: false
+    chance_per_hour: 0.04
+    min_gap_hours: 96
+    active: true
+
+  - slug: noch-otkazalas
+    arc: nochnye-smeny
+    type: work
+    text: >-
+      Попросила заведующего не ставить меня в ночные две недели. Он удивился, но записал,
+      и я впервые за месяц легла до полуночи.
+    place: avrora
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.08, energy: 0.1, tension: -0.08}
+    tell_user: true
+    chance_per_hour: 0.02
+    min_gap_hours: 336
+    active: true
+
+  - slug: novosti-troickiy
+    arc: gorodskie-novosti
+    type: news
+    text: >-
+      На Троицком опять ремонт, автобусы объезжают, и я второй день опаздываю на смену.
+      В «Фонтанке» пишут, что до конца месяца, но я не верю.
+    place: metro-petrogradskaya
+    news_ref: null
+    friends: []
+    mood_impact: {valence: -0.05, energy: -0.03, tension: 0.07}
+    tell_user: true
+    chance_per_hour: 0.06
+    min_gap_hours: 48
+    active: true
+
+  - slug: novosti-vyborg-sneg
+    arc: gorodskie-novosti
+    type: news
+    text: >-
+      В новостях писали, что в Выборге на выходных снег с дождём. Написала Оле, она
+      прислала фотографию мокрого парка.
+    place: dom-maly-pr
+    news_ref: null
+    friends: [olya]
+    mood_impact: {valence: -0.02, energy: -0.02, tension: 0.02}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 96
+    active: true
+
+  - slug: progulka-letniy-sad
+    arc: progulki-po-gorodu
+    type: city
+    text: >-
+      Гуляла по Летнему саду до закрытия, скульптуры уже убрали в короба. Села на
+      скамейку и полчаса ни о чём не думала, для меня это редкость.
+    place: letniy-sad
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.1, energy: 0.02, tension: -0.09}
+    tell_user: true
+    chance_per_hour: 0.05
+    min_gap_hours: 96
+    active: true
+
+  - slug: progulka-shmidt
+    arc: progulki-po-gorodu
+    type: city
+    text: >-
+      Дошла до набережной Лейтенанта Шмидта, смотрела на воду и на кран, который стоит
+      там года три. Ветер такой, что пришлось держать шапку.
+    place: nab-shmidta
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.06, energy: -0.03, tension: -0.05}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 120
+    active: true
+
+  - slug: rynok-klubnika
+    arc: progulki-po-gorodu
+    type: city
+    text: >-
+      На Сытном купила клубнику по цене, которую стыдно называть, и половину съела по
+      дороге домой. Вторая половина доехала до холодильника, я проверяла.
+    place: sytnyi-rynok
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.1, energy: 0.04, tension: -0.02}
+    tell_user: true
+    chance_per_hour: 0.04
+    min_gap_hours: 120
+    active: true
+
+  - slug: volchek-utro
+    arc: progulki-po-gorodu
+    type: city
+    text: >-
+      Зашла в булочную на Большом за булкой, вышла с булкой, двумя круассанами и пирогом
+      с капустой. Продавщица знает меня по имени, это почти родство.
+    place: volchek
+    news_ref: null
+    friends: []
+    mood_impact: {valence: 0.07, energy: 0.03, tension: -0.02}
+    tell_user: true
+    chance_per_hour: 0.05
+    min_gap_hours: 96
+    active: true
