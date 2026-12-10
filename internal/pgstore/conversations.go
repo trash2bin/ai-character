@@ -12,7 +12,19 @@ import (
 	"github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
+	"github.com/trash2bin/ai-character/internal/jobs"
 )
+
+// создаёт пользователя при первом обращении: повторный вызов ничего не меняет.
+func (s *Store) EnsureUser(ctx context.Context, userID string) error {
+	if userID == "" {
+		return errors.New("user id is required")
+	}
+	if err := s.q.UpsertUser(ctx, userID); err != nil {
+		return fmt.Errorf("ensure user: %w", err)
+	}
+	return nil
+}
 
 func (s *Store) CreateConversation(ctx context.Context, conversation core.Conversation) error {
 	if conversation.ID == "" || conversation.UserID == "" {
@@ -87,9 +99,13 @@ func conversationFrom(row sqlcdb.Conversation) core.Conversation {
 	}
 }
 
-// ResolveBudget отдаёт бюджет из конфигурации: таблица plans остаётся точкой роста.
-func (s *Store) ResolveBudget(context.Context, string) (core.Budget, error) {
+// отдаёт бюджет из конфигурации: таблица plans остаётся точкой роста.
+// Синтетический пользователь задания получает урезанный бюджет турнов.
+func (s *Store) ResolveBudget(_ context.Context, userID string) (core.Budget, error) {
 	budget := s.budget
-	budget.ModelFallbacks = append([]string(nil), s.budget.ModelFallbacks...)
+	if jobs.IsUser(userID) {
+		budget = s.jobBudget
+	}
+	budget.ModelFallbacks = append([]string(nil), budget.ModelFallbacks...)
 	return budget, nil
 }

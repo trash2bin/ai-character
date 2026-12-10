@@ -10,11 +10,13 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/llm"
 	"github.com/trash2bin/agentygo/meter"
-	"github.com/trash2bin/agentygo/tools"
+	agenttools "github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/ai-character/internal/config"
+	"github.com/trash2bin/ai-character/internal/jobs"
 	"github.com/trash2bin/ai-character/internal/llmclient"
 	"github.com/trash2bin/ai-character/internal/pgstore"
+	"github.com/trash2bin/ai-character/internal/tools"
 )
 
 // идентификатор единственного фронта демо: браузер.
@@ -35,6 +37,7 @@ type Deps struct {
 
 type App struct {
 	Service *agent.Service
+	Jobs    *jobs.Runner
 	Store   *pgstore.Store
 }
 
@@ -45,15 +48,16 @@ func New(deps Deps) (*App, error) {
 	if deps.Log == nil {
 		return nil, fmt.Errorf("app: logger is required")
 	}
-	storage := pgstore.New(deps.Pool, deps.Log, budgetOf(deps.Config))
+	storage := pgstore.New(deps.Pool, deps.Log, budgetOf(deps.Config), jobBudgetOf(deps.Config))
 	metrics := meter.NewMemory()
 	router, err := newRouter(deps, storage, metrics)
 	if err != nil {
 		return nil, err
 	}
+	factory := tools.NewFactory()
 	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
-		Tools:         func(core.SessionRef) tools.ToolProvider { return noTools{} },
+		Tools:         func(ref core.SessionRef) agenttools.ToolProvider { return factory.Provider(ref) },
 		Sessions:      storage,
 		Plans:         storage,
 		SessionSink:   storage,
@@ -70,7 +74,28 @@ func New(deps Deps) (*App, error) {
 	if err := service.RegisterFront(FrontID); err != nil {
 		return nil, fmt.Errorf("app: register front: %w", err)
 	}
-	return &App{Service: service, Store: storage}, nil
+	jobRegistry := jobs.NewRegistry()
+	jobService, err := agent.NewService(agent.Dependencies{
+		LLM:           router,
+		Tools:         jobRegistry.Provider,
+		Sessions:      storage,
+		Plans:         storage,
+		SessionSink:   storage,
+		UsageSink:     storage,
+		Conversations: storage,
+		Guard:         agent.NilGuard{},
+		Meter:         metrics,
+		Logger:        deps.Log,
+		Options:       agent.Options{DisableAskUser: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: assemble job service: %w", err)
+	}
+	if err := jobService.RegisterFront(FrontID); err != nil {
+		return nil, fmt.Errorf("app: register job front: %w", err)
+	}
+	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log}
+	return &App{Service: service, Jobs: runner, Store: storage}, nil
 }
 
 func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Router, error) {
@@ -143,13 +168,22 @@ func registryOf(cfg config.Config) llm.Registry {
 
 // бюджет одинаков для всех пользователей: тарифов в демо нет, значения из окружения.
 func budgetOf(cfg config.Config) core.Budget {
+	return budgetFor(cfg, cfg.Budget.MaxTurns, cfg.LLM.ChatModel)
+}
+
+// задание получает фоновую модель и малое число турнов: результат структурный.
+func jobBudgetOf(cfg config.Config) core.Budget {
+	return budgetFor(cfg, cfg.Jobs.MaxTurns, cfg.LLM.BackgroundModel)
+}
+
+func budgetFor(cfg config.Config, turns int, model string) core.Budget {
 	return core.Budget{
-		MaxTurns:          cfg.Budget.MaxTurns,
+		MaxTurns:          turns,
 		MaxCostUSD:        cfg.Budget.MaxCostUSD,
 		MaxToolCalls:      cfg.Budget.MaxToolCalls,
 		MaxDurationMillis: cfg.Budget.MaxDuration.Milliseconds(),
 		Thinking:          core.ThinkingLevel(cfg.Budget.Thinking),
-		Model:             cfg.LLM.ChatModel,
+		Model:             model,
 		Pool:              poolName,
 	}
 }

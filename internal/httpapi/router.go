@@ -17,12 +17,23 @@ type Deps struct {
 	Ready        db.Pinger
 	ReadyTimeout time.Duration
 	BodyLimit    int64
+	// Identity необязателен: без него маршруты /api остаются без идентичности.
+	Identity *Identity
 }
 
 func Routes(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", liveness())
 	mux.Handle("GET /readyz", readiness(d))
+
+	api := &router{log: d.Log, mux: http.NewServeMux()}
+	var apiHandler http.Handler = api
+	if d.Identity != nil {
+		identity := *d.Identity
+		identity.Log = d.Log
+		apiHandler = identity.with(api)
+	}
+	mux.Handle("/api/", apiHandler)
 
 	router := &router{log: d.Log, mux: mux}
 	return withRequestID(withRequestLog(d.Log, withRecover(d.Log, withBodyLimit(d.BodyLimit, router))))

@@ -32,6 +32,7 @@ type Config struct {
 	LLM        LLM
 	Compaction Compaction
 	Budget     Budget
+	Jobs       Jobs
 }
 
 type HTTP struct {
@@ -71,6 +72,11 @@ type Budget struct {
 	MaxCostUSD   float64
 	MaxDuration  time.Duration
 	Thinking     string
+}
+
+// бюджет вложенного прогона: туров мало, потому что задача структурная.
+type Jobs struct {
+	MaxTurns int
 }
 
 type Compaction struct {
@@ -136,6 +142,9 @@ func Load(lookup Lookup) (Config, error) {
 			TailTokens:     r.integer("COMPACTION_TAIL_TOKENS", 20000),
 			MaxTurns:       r.integer("COMPACTION_MAX_TURNS", 5),
 		},
+		Jobs: Jobs{
+			MaxTurns: r.integer("JOB_MAX_TURNS", 4),
+		},
 		Budget: Budget{
 			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
 			MaxToolCalls: r.integer("BUDGET_MAX_TOOL_CALLS", 50),
@@ -165,6 +174,7 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Budget.MaxToolCalls > 0, "BUDGET_MAX_TOOL_CALLS must be positive")
 	r.check(cfg.Budget.MaxCostUSD > 0, "BUDGET_MAX_COST_USD must be positive")
 	r.check(cfg.Budget.MaxDuration > 0, "BUDGET_MAX_DURATION must be positive")
+	r.check(cfg.Jobs.MaxTurns > 0, "JOB_MAX_TURNS must be positive")
 	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")

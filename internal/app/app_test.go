@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
+	"github.com/trash2bin/ai-character/internal/jobs"
 )
 
 func testConfig() config.Config {
@@ -30,6 +32,7 @@ func testConfig() config.Config {
 			MaxDuration:  time.Minute,
 			Thinking:     "medium",
 		},
+		Jobs: config.Jobs{MaxTurns: 2},
 	}
 }
 
@@ -117,5 +120,62 @@ func waitForCompletion(t *testing.T, events <-chan core.Event) {
 		case <-timeout:
 			t.Fatal("session did not finish in time")
 		}
+	}
+}
+
+func TestJobRunLeavesVisibleConversationAlone(t *testing.T) {
+	model := &llm.ScriptedClient{
+		Responses: []llm.Response{
+			{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "здравствуй"}}}},
+			{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{
+				Kind:     "tool_call",
+				ToolCall: &core.ToolCall{ID: "c1", Name: "submit_summary", Arguments: json.RawMessage(`{"text":"кратко"}`)},
+			}}}},
+			{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "готово"}}}},
+		},
+	}
+	built := newTestApp(t, model)
+	ctx := context.Background()
+	session, err := built.Service.Start(ctx, core.StartRequest{FrontID: FrontID, UserID: "u-1", Text: "здравствуй"})
+	if err != nil {
+		t.Fatalf("start session: %v", err)
+	}
+	waitForCompletion(t, session.Events)
+	before, err := built.Store.LoadHistory(ctx, session.ConversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+
+	result, err := built.Jobs.Run(ctx, jobs.Spec{
+		Kind:           "summary",
+		ConversationID: session.ConversationID,
+		Prompt:         "Собери сводку.",
+		Result: jobs.ResultSpec{
+			Name:          "submit_summary",
+			Description:   "Отдать готовую сводку.",
+			Schema:        json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
+			TimeoutMillis: 5000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("run job: %v", err)
+	}
+	if string(result) != `{"text":"кратко"}` {
+		t.Fatalf("result = %s", result)
+	}
+	after, err := built.Store.LoadHistory(ctx, session.ConversationID)
+	if err != nil {
+		t.Fatalf("load history after the job: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("visible history grew from %d to %d messages", len(before), len(after))
+	}
+	jobUser := jobs.UserID("summary", session.ConversationID)
+	conversations, err := built.Store.ListConversations(ctx, jobUser)
+	if err != nil {
+		t.Fatalf("list job conversations: %v", err)
+	}
+	if len(conversations) != 1 {
+		t.Fatalf("job conversations = %d, want its own one", len(conversations))
 	}
 }

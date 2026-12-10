@@ -33,7 +33,7 @@ func TestWriteErrorMapsCodes(t *testing.T) {
 		retryable bool
 	}{
 		{"validation", Validation("текст слишком длинный"), http.StatusBadRequest, CodeValidation, false},
-		{"unauthorized", Unauthorized(), http.StatusUnauthorized, CodeUnauthorized, false},
+		{"unauthorized", Unauthorized(nil), http.StatusUnauthorized, CodeUnauthorized, false},
 		{"not found", NotFound(), http.StatusNotFound, CodeNotFound, false},
 		{"method", MethodNotAllowed(), http.StatusMethodNotAllowed, CodeMethodNotAllowed, false},
 		{"busy", Busy("диалог занят"), http.StatusConflict, CodeBusy, true},

@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -12,8 +13,44 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/trash2bin/ai-character/internal/auth"
 	"github.com/trash2bin/ai-character/internal/obs"
 )
+
+// создаёт пользователя при первом обращении.
+type UserStore interface {
+	EnsureUser(ctx context.Context, userID string) error
+}
+
+// связывает подписанную cookie с хранилищем пользователей.
+type Identity struct {
+	Signer *auth.Signer
+	Users  UserStore
+	Log    *slog.Logger
+}
+
+func (id Identity) with(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, present, err := id.Signer.Read(r)
+		if err != nil {
+			WriteError(w, r, id.Log, Unauthorized(err))
+			return
+		}
+		if !present {
+			userID, err = auth.NewUserID()
+			if err != nil {
+				WriteError(w, r, id.Log, Internal(err))
+				return
+			}
+			if err := id.Users.EnsureUser(r.Context(), userID); err != nil {
+				WriteError(w, r, id.Log, Internal(err))
+				return
+			}
+			id.Signer.Set(w, userID)
+		}
+		next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), userID)))
+	})
+}
 
 type statusRecorder struct {
 	http.ResponseWriter

@@ -16,7 +16,8 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	return New(dbtest.Pool(t), slog.New(slog.DiscardHandler), core.Budget{MaxTurns: 5, MaxToolCalls: 5})
+	budget := core.Budget{MaxTurns: 5, MaxToolCalls: 5}
+	return New(dbtest.Pool(t), slog.New(slog.DiscardHandler), budget, core.Budget{MaxTurns: 2, MaxToolCalls: 5})
 }
 
 func textMessage(role core.Role, text string) core.Message {

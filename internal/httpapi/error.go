@@ -58,8 +58,8 @@ func Validation(message string) *Error {
 	return &Error{Code: CodeValidation, Message: message}
 }
 
-func Unauthorized() *Error {
-	return &Error{Code: CodeUnauthorized, Message: "требуется идентификация"}
+func Unauthorized(cause error) *Error {
+	return &Error{Code: CodeUnauthorized, Message: "требуется идентификация", cause: cause}
 }
 
 func NotFound() *Error {

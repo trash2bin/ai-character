@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trash2bin/ai-character/internal/app"
+	"github.com/trash2bin/ai-character/internal/auth"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/db"
 	"github.com/trash2bin/ai-character/internal/httpapi"
@@ -46,6 +48,15 @@ func run() error {
 	defer pool.Close()
 	log.Info("database ready", "max_conns", cfg.DB.MaxConns, "min_conns", cfg.DB.MinConns)
 
+	built, err := app.New(app.Deps{Config: cfg, Pool: pool, Log: log})
+	if err != nil {
+		return err
+	}
+	signer, err := auth.NewSigner(cfg.Auth.CookieName, []byte(cfg.Auth.SignKey.Value()), cfg.Auth.TTL)
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr: cfg.HTTP.Addr,
 		Handler: httpapi.Routes(httpapi.Deps{
@@ -53,6 +64,7 @@ func run() error {
 			Ready:        pool,
 			ReadyTimeout: cfg.HTTP.ReadyTimeout,
 			BodyLimit:    cfg.HTTP.BodyLimit,
+			Identity:     &httpapi.Identity{Signer: signer, Users: built.Store},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
