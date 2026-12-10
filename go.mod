@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/trash2bin/agentygo v0.0.1
+	github.com/trash2bin/agentygo v0.1.0
 )
 
 require (
@@ -24,5 +24,3 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 )
-
-replace github.com/trash2bin/agentygo => ../agentygo
