@@ -9,3 +9,4 @@ vendor/
 
 # артефакты браузерных проверок
 .playwright-mcp/
+.cache/
