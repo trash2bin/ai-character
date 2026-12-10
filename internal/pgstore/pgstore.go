@@ -2,6 +2,7 @@
 package pgstore
 
 import (
+	"errors"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 )
+
+// курсор страницы истории не является номером реплики.
+var ErrInvalidCursor = errors.New("cursor is not a message number")
 
 var (
 	_ store.SessionStore      = (*Store)(nil)

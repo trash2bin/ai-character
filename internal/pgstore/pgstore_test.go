@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -205,5 +206,86 @@ func TestLatestSessionReturnsNewestCommit(t *testing.T) {
 	}
 	if latest.ID != "s-c5-newer" {
 		t.Fatalf("latest = %q, want s-c5-newer", latest.ID)
+	}
+}
+
+func TestLoadHistoryPageWalksBackwardsWithoutGaps(t *testing.T) {
+	storage := newStore(t)
+	ctx := context.Background()
+	conversation := core.Conversation{ID: "page-conv", UserID: "page-user"}
+	if err := storage.CreateConversation(ctx, conversation); err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err := storage.pool.Exec(ctx, "insert into messages (conversation_id, seq, role, parts) values ($1, $2, $3, $4)",
+			conversation.ID, i, "user", `[{"kind":"text","text":"реплика `+strconv.Itoa(i)+`"}]`); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+	}
+
+	first, next, err := storage.LoadHistoryPage(ctx, conversation.ID, "", 2)
+	if err != nil {
+		t.Fatalf("first page: %v", err)
+	}
+	if len(first) != 2 || next == "" {
+		t.Fatalf("first page = %d messages, next %q", len(first), next)
+	}
+	if text := first[len(first)-1].Parts[0].Text; text != "реплика 5" {
+		t.Fatalf("last message of the newest page = %q", text)
+	}
+
+	second, next2, err := storage.LoadHistoryPage(ctx, conversation.ID, next, 2)
+	if err != nil {
+		t.Fatalf("second page: %v", err)
+	}
+	if len(second) != 2 || next2 == "" {
+		t.Fatalf("second page = %d messages, next %q", len(second), next2)
+	}
+	third, next3, err := storage.LoadHistoryPage(ctx, conversation.ID, next2, 2)
+	if err != nil {
+		t.Fatalf("third page: %v", err)
+	}
+	if len(third) != 1 || next3 != "" {
+		t.Fatalf("third page = %d messages, next %q", len(third), next3)
+	}
+
+	// ровно две реплики в диалоге: вторая страница полная, но старше ничего нет
+	short := core.Conversation{ID: "page-short", UserID: "page-user"}
+	if err := storage.CreateConversation(ctx, short); err != nil {
+		t.Fatalf("create short conversation: %v", err)
+	}
+	if err := storage.CommitTurn(ctx, core.SessionState{
+		ID: "page-short-session", ConversationID: short.ID, UserID: short.UserID,
+		Status: core.StatusSucceeded, CommitSeq: 1, UpdatedAtUnix: time.Now().Unix(),
+	}, []core.Message{
+		{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "привет"}}},
+		{Role: core.RoleUser, Parts: []core.Part{{Kind: "text", Text: "привет"}}},
+	}); err != nil {
+		t.Fatalf("commit short history: %v", err)
+	}
+	_, shortNext, err := storage.LoadHistoryPage(ctx, short.ID, "", 2)
+	if err != nil {
+		t.Fatalf("short page: %v", err)
+	}
+	if shortNext != "" {
+		t.Fatalf("cursor promised a page that does not exist: %q", shortNext)
+	}
+
+	seen := map[string]bool{}
+	for _, page := range [][]core.Message{first, second, third} {
+		for _, message := range page {
+			text := message.Parts[0].Text
+			if seen[text] {
+				t.Fatalf("duplicate %q across pages", text)
+			}
+			seen[text] = true
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatalf("pages covered %d messages, want 5", len(seen))
+	}
+
+	if _, _, err := storage.LoadHistoryPage(ctx, conversation.ID, "abc", 2); !errors.Is(err, ErrInvalidCursor) {
+		t.Fatalf("bad cursor err = %v", err)
 	}
 }

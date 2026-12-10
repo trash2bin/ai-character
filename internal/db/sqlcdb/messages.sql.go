@@ -70,3 +70,42 @@ func (q *Queries) LoadHistory(ctx context.Context, conversationID string) ([]Loa
 	}
 	return items, nil
 }
+
+const loadMessagesPage = `-- name: LoadMessagesPage :many
+select seq, role, parts from messages
+where conversation_id = $1 and ($2::bigint = 0 or seq < $2)
+order by seq desc
+limit $3
+`
+
+type LoadMessagesPageParams struct {
+	ConversationID string
+	Column2        int64
+	Limit          int32
+}
+
+type LoadMessagesPageRow struct {
+	Seq   int64
+	Role  string
+	Parts []byte
+}
+
+func (q *Queries) LoadMessagesPage(ctx context.Context, arg LoadMessagesPageParams) ([]LoadMessagesPageRow, error) {
+	rows, err := q.db.Query(ctx, loadMessagesPage, arg.ConversationID, arg.Column2, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LoadMessagesPageRow
+	for rows.Next() {
+		var i LoadMessagesPageRow
+		if err := rows.Scan(&i.Seq, &i.Role, &i.Parts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

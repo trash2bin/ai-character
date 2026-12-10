@@ -299,12 +299,12 @@ func TestChatReadsRestoreConversation(t *testing.T) {
 	}
 	waitForTurn(t, built, turn.SessionID)
 
-	messages, err := built.Chat.History(ctx, "u-read", "c-read")
+	page, err := built.Chat.History(ctx, "u-read", "c-read", "", 0)
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
-	if len(messages) != 2 || messages[0].Text != "здравствуй" || messages[1].Text != "привет" {
-		t.Fatalf("messages = %+v", messages)
+	if len(page.Messages) != 2 || page.Messages[0].Text != "здравствуй" || page.Messages[1].Text != "привет" {
+		t.Fatalf("page = %+v", page)
 	}
 
 	state, err := built.Chat.State(ctx, "u-read", "c-read")
@@ -315,7 +315,7 @@ func TestChatReadsRestoreConversation(t *testing.T) {
 		t.Fatalf("state = %+v", state)
 	}
 
-	if _, err := built.Chat.History(ctx, "u-other", "c-read"); !errors.Is(err, chat.ErrNotFound) {
+	if _, err := built.Chat.History(ctx, "u-other", "c-read", "", 0); !errors.Is(err, chat.ErrNotFound) {
 		t.Fatalf("foreign history err = %v", err)
 	}
 	if _, err := built.Chat.State(ctx, "u-other", "c-read"); !errors.Is(err, chat.ErrNotFound) {

@@ -63,6 +63,10 @@ func (f *fakeStore) LoadConversation(_ context.Context, conversationID string) (
 	return core.Conversation{ID: conversationID, UserID: f.owner}, nil
 }
 
+func (f *fakeStore) LoadHistoryPage(_ context.Context, _ string, _ string, _ int) ([]core.Message, string, error) {
+	return f.history, "", nil
+}
+
 func (f *fakeStore) LatestSession(_ context.Context, _ string) (core.SessionState, error) {
 	if f.latestErr != nil {
 		return core.SessionState{}, f.latestErr
@@ -73,6 +77,9 @@ func (f *fakeStore) LatestSession(_ context.Context, _ string) (core.SessionStat
 func (f *fakeStore) CreateConversation(_ context.Context, conversation core.Conversation) error {
 	if f.createErr != nil {
 		return f.createErr
+	}
+	if f.owner != "" && f.owner != conversation.UserID {
+		return store.ErrConversationOwned
 	}
 	f.conversations = append(f.conversations, conversation)
 	return nil
@@ -278,23 +285,26 @@ func TestHistorySkipsServiceMessages(t *testing.T) {
 	}}
 	service := newService(&fakeAgent{}, storage)
 
-	messages, err := service.History(context.Background(), "u1", "c1")
+	page, err := service.History(context.Background(), "u1", "c1", "", 0)
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
-	if len(messages) != 2 || messages[0].Text != "вопрос" || messages[1].Text != "ответ" {
-		t.Fatalf("messages = %+v", messages)
+	if len(page.Messages) != 2 || page.Messages[0].Text != "вопрос" || page.Messages[1].Text != "ответ" {
+		t.Fatalf("page = %+v", page)
 	}
 }
 
 func TestHistoryHidesForeignConversation(t *testing.T) {
 	storage := &fakeStore{owner: "u1"}
 	service := newService(&fakeAgent{}, storage)
-	if _, err := service.History(context.Background(), "u2", "c1"); !errors.Is(err, ErrNotFound) {
+	if _, err := service.History(context.Background(), "u2", "c1", "", 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := service.History(context.Background(), "u1", "c-missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := service.History(context.Background(), "u1", "c-missing", "", 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing conversation err = %v", err)
+	}
+	if _, err := service.History(context.Background(), "u1", "c1", "abc", 0); !errors.Is(err, ErrValidation) {
+		t.Fatalf("bad cursor err = %v", err)
 	}
 }
 

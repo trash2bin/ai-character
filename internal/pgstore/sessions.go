@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 )
 
-// CommitTurn применяет состояние и дописывает сообщения атомарно: фиксация с номером
+// применяет состояние и дописывает сообщения атомарно: фиксация с номером
 // не больше сохранённого отвергается целиком, и тогда не пишется ни состояние, ни история.
 func (s *Store) CommitTurn(ctx context.Context, state core.SessionState, messages []core.Message) error {
 	encoded, err := json.Marshal(state)
@@ -89,6 +90,41 @@ func (s *Store) appendMessages(ctx context.Context, q *sqlcdb.Queries, conversat
 	return nil
 }
 
+// отдаёт страницу истории от старых к новым и курсор на предыдущую.
+// Курсор это seq самой старой реплики страницы; пустая строка значит «дальше ничего нет».
+func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]core.Message, string, error) {
+	beforeSeq := int64(0)
+	if cursor != "" {
+		parsed, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || parsed <= 0 {
+			return nil, "", fmt.Errorf("%w: cursor is not a message number", ErrInvalidCursor)
+		}
+		beforeSeq = parsed
+	}
+	rows, err := s.q.LoadMessagesPage(ctx, sqlcdb.LoadMessagesPageParams{
+		ConversationID: conversationID,
+		Column2:        beforeSeq,
+		Limit:          int32(limit),
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("load messages page: %w", err)
+	}
+	messages := make([]core.Message, 0, len(rows))
+	for i := len(rows) - 1; i >= 0; i-- {
+		var parts []core.Part
+		if err := json.Unmarshal(rows[i].Parts, &parts); err != nil {
+			return nil, "", fmt.Errorf("decode message parts: %w", err)
+		}
+		messages = append(messages, core.Message{Role: core.Role(rows[i].Role), Parts: parts})
+	}
+	// полная страница означает «есть ещё», кроме случая когда дошли до первой реплики
+	next := ""
+	if oldest := rows[len(rows)-1].Seq; len(rows) == limit && oldest > 1 {
+		next = strconv.FormatInt(oldest, 10)
+	}
+	return messages, next, nil
+}
+
 func (s *Store) LoadState(ctx context.Context, sessionID string) (core.SessionState, error) {
 	raw, err := s.q.LoadState(ctx, sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -120,7 +156,7 @@ func (s *Store) LoadHistory(ctx context.Context, conversationID string) ([]core.
 	return messages, nil
 }
 
-// LatestSession отдаёт состояние последней сессии диалога: по нему фронт привязывается
+// отдаёт состояние последней сессии диалога: по нему фронт привязывается
 // к диалогу, не зная идентификатора сессии.
 func (s *Store) LatestSession(ctx context.Context, conversationID string) (core.SessionState, error) {
 	raw, err := s.q.LatestState(ctx, conversationID)

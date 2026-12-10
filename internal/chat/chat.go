@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,11 @@ const (
 
 	// сколько буфер живёт после завершения хода.
 	Retention = 10 * time.Minute
+
+	// сколько реплик отдаётся в одной странице истории.
+	PageSize = 30
+	// верхняя граница размера страницы.
+	MaxPageSize = 100
 
 	subscriberQueue = 256
 )
@@ -56,16 +62,24 @@ type Store interface {
 	CreateConversation(ctx context.Context, conversation core.Conversation) error
 	LoadConversation(ctx context.Context, conversationID string) (core.Conversation, error)
 	LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error)
+	LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]core.Message, string, error)
 	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
 }
 
-// Message реплика истории в том виде, в каком её видит клиент.
+// реплика истории в том виде, в каком её видит клиент.
 type Message struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
 
-// State состояние диалога: последняя сессия и признак занятости фоновым прогоном.
+// страница истории: реплики от старых к новым и курсор на предыдущую.
+type Page struct {
+	ConversationID string    `json:"conversation_id"`
+	Messages       []Message `json:"messages"`
+	NextCursor     string    `json:"next_cursor,omitempty"`
+}
+
+// состояние диалога: последняя сессия и признак занятости фоновым прогоном.
 type State struct {
 	ConversationID string `json:"conversation_id"`
 	SessionID      string `json:"session_id"`
@@ -138,17 +152,26 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	return Turn{ConversationID: session.ConversationID, SessionID: session.ID}, nil
 }
 
-// History отдаёт реплики диалога без служебных частей вызовов инструментов.
-func (s *Service) History(ctx context.Context, userID, conversationID string) ([]Message, error) {
+// отдаёт страницу реплик диалога без служебных частей вызовов инструментов.
+func (s *Service) History(ctx context.Context, userID, conversationID, cursor string, limit int) (Page, error) {
 	if err := s.own(ctx, userID, conversationID); err != nil {
-		return nil, err
+		return Page{}, err
 	}
-	history, err := s.Store.LoadHistory(ctx, conversationID)
+	if limit <= 0 || limit > MaxPageSize {
+		limit = PageSize
+	}
+	// курсор проверяется здесь: хранилище не должно получать мусор вместо номера реплики
+	if cursor != "" {
+		if number, err := strconv.ParseInt(cursor, 10, 64); err != nil || number <= 0 {
+			return Page{}, fmt.Errorf("%w: cursor is not a message number", ErrValidation)
+		}
+	}
+	messages, next, err := s.Store.LoadHistoryPage(ctx, conversationID, cursor, limit)
 	if err != nil {
-		return nil, fmt.Errorf("load history: %w", err)
+		return Page{}, fmt.Errorf("load history page: %w", err)
 	}
-	messages := make([]Message, 0, len(history))
-	for _, message := range history {
+	page := Page{ConversationID: conversationID, Messages: make([]Message, 0, len(messages)), NextCursor: next}
+	for _, message := range messages {
 		var text strings.Builder
 		for _, part := range message.Parts {
 			text.WriteString(part.Text)
@@ -156,12 +179,12 @@ func (s *Service) History(ctx context.Context, userID, conversationID string) ([
 		if text.Len() == 0 {
 			continue
 		}
-		messages = append(messages, Message{Role: string(message.Role), Text: text.String()})
+		page.Messages = append(page.Messages, Message{Role: string(message.Role), Text: text.String()})
 	}
-	return messages, nil
+	return page, nil
 }
 
-// State отдаёт последнюю сессию диалога: по ней клиент восстанавливает экран.
+// отдаёт последнюю сессию диалога: по ней клиент восстанавливает экран.
 func (s *Service) State(ctx context.Context, userID, conversationID string) (State, error) {
 	if err := s.own(ctx, userID, conversationID); err != nil {
 		return State{}, err

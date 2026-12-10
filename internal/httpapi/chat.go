@@ -30,13 +30,8 @@ type Chat interface {
 	Subscribe(sessionID string, after uint64) ([]chat.Event, *chat.Subscriber, bool, error)
 	Cancel(ctx context.Context, userID, sessionID string) error
 	FinalText(ctx context.Context, sessionID string) (string, error)
-	History(ctx context.Context, userID, conversationID string) ([]chat.Message, error)
+	History(ctx context.Context, userID, conversationID, cursor string, limit int) (chat.Page, error)
 	State(ctx context.Context, userID, conversationID string) (chat.State, error)
-}
-
-type historyResponse struct {
-	ConversationID string         `json:"conversation_id"`
-	Messages       []chat.Message `json:"messages"`
 }
 
 type sendRequest struct {
@@ -130,13 +125,17 @@ func (d Deps) conversationMessages() http.HandlerFunc {
 			WriteError(w, r, d.Log, Unauthorized(nil))
 			return
 		}
-		conversationID := r.PathValue("id")
-		messages, err := d.Chat.History(r.Context(), userID, conversationID)
+		limit, err := pageLimit(r)
+		if err != nil {
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		page, err := d.Chat.History(r.Context(), userID, r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
 		if err != nil {
 			WriteError(w, r, d.Log, chatError(err))
 			return
 		}
-		WriteJSON(w, http.StatusOK, historyResponse{ConversationID: conversationID, Messages: messages})
+		WriteJSON(w, http.StatusOK, page)
 	}
 }
 
@@ -194,6 +193,18 @@ func chatError(err error) error {
 		return NotFound()
 	}
 	return err
+}
+
+func pageLimit(r *http.Request) (int, error) {
+	value := r.URL.Query().Get("limit")
+	if value == "" {
+		return chat.PageSize, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit <= 0 || limit > chat.MaxPageSize {
+		return 0, Validation("размер страницы вне допустимого диапазона")
+	}
+	return limit, nil
 }
 
 func parseLastEventID(r *http.Request) (uint64, error) {

@@ -67,11 +67,11 @@ func (f *fakeChat) Cancel(_ context.Context, userID, sessionID string) error {
 
 func (f *fakeChat) FinalText(context.Context, string) (string, error) { return f.final, nil }
 
-func (f *fakeChat) History(_ context.Context, _, conversationID string) ([]chat.Message, error) {
+func (f *fakeChat) History(_ context.Context, _, conversationID, cursor string, limit int) (chat.Page, error) {
 	if f.readErr != nil {
-		return nil, f.readErr
+		return chat.Page{}, f.readErr
 	}
-	return f.history, nil
+	return chat.Page{ConversationID: conversationID, Messages: f.history, NextCursor: cursor}, nil
 }
 
 func (f *fakeChat) State(_ context.Context, _, conversationID string) (chat.State, error) {
@@ -291,7 +291,7 @@ func TestConversationMessagesReturnsHistory(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d", recorder.Code)
 	}
-	var body historyResponse
+	var body chat.Page
 	if err := decodeBody(t, recorder, &body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -316,6 +316,19 @@ func TestConversationStateTellsRunningTurn(t *testing.T) {
 	}
 	if state.SessionID != "s-1" || state.Status != "running" || !state.Busy {
 		t.Fatalf("state = %+v", state)
+	}
+}
+
+func TestHistoryRejectsBadLimit(t *testing.T) {
+	handler := chatRoutes(t, &fakeChat{})
+	for _, limit := range []string{"0", "-1", "1000", "abc"} {
+		request := httptest.NewRequest(http.MethodGet, "/api/conversations/c1/messages?limit="+limit, nil)
+		request.AddCookie(signedCookie(t))
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("limit %s: status = %d", limit, recorder.Code)
+		}
 	}
 }
 
