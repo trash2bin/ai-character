@@ -19,6 +19,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/db"
 	"github.com/trash2bin/ai-character/internal/httpapi"
 	"github.com/trash2bin/ai-character/internal/obs"
+	"github.com/trash2bin/ai-character/web"
 )
 
 func main() {
@@ -58,20 +59,26 @@ func run() error {
 		return err
 	}
 
-	srv := &http.Server{
-		Addr: cfg.HTTP.Addr,
-		Handler: httpapi.Routes(httpapi.Deps{
-			Log:          log,
-			Ready:        pool,
-			ReadyTimeout: cfg.HTTP.ReadyTimeout,
-			BodyLimit:    cfg.HTTP.BodyLimit,
-			Identity:     &httpapi.Identity{Signer: signer, Users: built.Store},
-			Chat:         built.Chat,
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-		// контекст запроса рвётся вместе с сигналом, иначе открытый поток событий держит Shutdown
-		BaseContext: func(net.Listener) context.Context { return ctx },
+	assets, err := web.FS()
+	if err != nil {
+		return err
 	}
+	if _, err := assets.Open("index.html"); err != nil {
+		log.Warn("client bundle is missing", "hint", "make web-build")
+	}
+
+	inFlight := &httpapi.InFlight{}
+	srv := newServer(cfg.HTTP, ctx, httpapi.Routes(httpapi.Deps{
+		Log:          log,
+		Ready:        pool,
+		ReadyTimeout: cfg.HTTP.ReadyTimeout,
+		BodyLimit:    cfg.HTTP.BodyLimit,
+		Identity:     &httpapi.Identity{Signer: signer, Users: built.Store},
+		Chat:         built.Chat,
+		Admin:        cfg.Admin,
+		Static:       assets,
+		InFlight:     inFlight,
+	}))
 
 	errs := make(chan error, 1)
 	go func() {
@@ -90,7 +97,28 @@ func run() error {
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		for _, request := range inFlight.Open() {
+			log.Warn("request did not finish",
+				"method", request.Method,
+				"path", request.Path,
+				"duration_ms", request.Duration.Milliseconds(),
+			)
+		}
+		return err
+	}
+	return nil
+}
+
+// собирает сервер так, чтобы сигнал завершения рвал и открытые потоки.
+func newServer(cfg config.HTTP, base context.Context, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		// контекст запроса рвётся вместе с сигналом, иначе открытый поток событий держит Shutdown
+		BaseContext: func(net.Listener) context.Context { return base },
+	}
 }
 
 func envOr(key, fallback string) string {

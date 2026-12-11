@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -21,6 +22,12 @@ type Deps struct {
 	Identity *Identity
 	// Chat необязателен: без него маршрутов чата нет.
 	Chat Chat
+	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
+	Admin bool
+	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
+	Static fs.FS
+	// InFlight запоминает незавершённые запросы, чтобы остановка показала их в логах.
+	InFlight *InFlight
 }
 
 func Routes(d Deps) http.Handler {
@@ -42,10 +49,20 @@ func Routes(d Deps) http.Handler {
 		api.mux.Handle("GET /api/sessions/{id}/events", d.sessionEvents())
 		api.mux.Handle("POST /api/sessions/{id}/cancel", d.cancelSession())
 	}
+	if d.Admin {
+		adminRoutes(api.mux)
+	}
+	if d.Static != nil {
+		mux.Handle("/", staticHandler(d.Static))
+	}
 	mux.Handle("/api/", apiHandler)
 
 	router := &router{log: d.Log, mux: mux}
-	return withRequestID(withRequestLog(d.Log, withRecover(d.Log, withBodyLimit(d.BodyLimit, router))))
+	root := withBodyLimit(d.BodyLimit, router)
+	if d.InFlight != nil {
+		root = d.InFlight.with(root)
+	}
+	return withRequestID(withRequestLog(d.Log, withRecover(d.Log, root)))
 }
 
 type router struct {

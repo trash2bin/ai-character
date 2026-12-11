@@ -5,6 +5,7 @@ GOLANGCI ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 SQLC ?= github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 COMPOSE ?= docker-compose
 IMAGE ?= ai-character:local
+NPM ?= npm
 DB ?= postgres://app:app@localhost:5439/app?sslmode=disable
 
 .PHONY: help
@@ -16,12 +17,28 @@ run: ## запустить API локально
 	$(GO) run ./cmd/api
 
 .PHONY: build
-build: ## собрать бинарь в bin/api
+build: web-build ## собрать клиент и бинарь в bin/api
+	$(GO) build -trimpath -o $(BIN) ./cmd/api
+
+.PHONY: build-api
+build-api: ## собрать только бинарь, клиент берётся из web/dist
 	$(GO) build -trimpath -o $(BIN) ./cmd/api
 
 .PHONY: test
 test: ## юнит-тесты
 	$(GO) test -race -count=1 $(PKG)
+
+.PHONY: web-install
+web-install: ## зависимости клиента
+	cd web && $(NPM) ci
+
+.PHONY: web-dev
+web-dev: ## dev-сервер клиента с прокси /api на API
+	cd web && $(NPM) run dev
+
+.PHONY: web-build
+web-build: ## собрать клиент в web/dist для вшивания в бинарь
+	cd web && $(NPM) run build
 
 .PHONY: test-integration
 test-integration: ## тесты вместе с базой из TEST_DATABASE_URL

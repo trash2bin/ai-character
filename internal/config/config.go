@@ -33,6 +33,8 @@ type Config struct {
 	Compaction Compaction
 	Budget     Budget
 	Jobs       Jobs
+	// инструменты приёмки обслуживаются только при включённом флаге
+	Admin bool
 }
 
 type HTTP struct {
@@ -145,6 +147,7 @@ func Load(lookup Lookup) (Config, error) {
 		Jobs: Jobs{
 			MaxTurns: r.integer("JOB_MAX_TURNS", 4),
 		},
+		Admin: r.boolean("ADMIN_MODE", false),
 		Budget: Budget{
 			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
 			MaxToolCalls: r.integer("BUDGET_MAX_TOOL_CALLS", 50),
@@ -269,6 +272,19 @@ func (r *reader) float(key string, fallback float64) float64 {
 		return fallback
 	}
 	return n
+}
+
+func (r *reader) boolean(key string, fallback bool) bool {
+	v, ok := r.lookup(key)
+	if !ok {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		r.problems = append(r.problems, key+" must be true or false")
+		return fallback
+	}
+	return b
 }
 
 func (r *reader) duration(key string, fallback time.Duration) time.Duration {

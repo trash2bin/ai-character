@@ -35,6 +35,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.HTTP.Addr != ":8080" {
 		t.Fatalf("addr = %q", cfg.HTTP.Addr)
 	}
+	if cfg.Admin {
+		t.Fatalf("admin mode on by default")
+	}
 	if cfg.LLM.BackgroundModel != "chat-model" {
 		t.Fatalf("background model = %q", cfg.LLM.BackgroundModel)
 	}
@@ -46,6 +49,23 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	}
 	if cfg.HTTP.BodyLimit != 64<<10 {
 		t.Fatalf("body limit = %d", cfg.HTTP.BodyLimit)
+	}
+}
+
+func TestAdminModeComesFromFlag(t *testing.T) {
+	env := valid()
+	env["ADMIN_MODE"] = "true"
+	cfg, err := Load(lookupFrom(env))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.Admin {
+		t.Fatalf("admin mode is off")
+	}
+
+	env["ADMIN_MODE"] = "yes please"
+	if _, err := Load(lookupFrom(env)); err == nil {
+		t.Fatalf("garbage accepted")
 	}
 }
 
