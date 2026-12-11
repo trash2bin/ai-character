@@ -256,3 +256,51 @@ func (s *Store) SaveLifeEvent(ctx context.Context, event life.Event) error {
 	}
 	return nil
 }
+
+// MarkPublished закрывает событие, ушедшее строкой остатка, без отдельного сообщения.
+func (s *Store) MarkPublished(ctx context.Context, conversationID string, occurrence life.Occurrence) error {
+	if err := s.q.MarkLifeOccurrencePublished(ctx, sqlcdb.MarkLifeOccurrencePublishedParams{
+		EventID:        occurrence.EventID,
+		ConversationID: conversationID,
+		SlotAt:         pgtype.Timestamptz{Time: occurrence.SlotAt, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("mark occurrence published: %w", err)
+	}
+	return nil
+}
+
+// PendingLifeOccurrences отдаёт наступившие, но не опубликованные события в порядке слотов.
+func (s *Store) PendingLifeOccurrences(ctx context.Context, conversationID string, limit int) ([]life.Occurrence, error) {
+	rows, err := s.q.ListPendingLifeOccurrences(ctx, sqlcdb.ListPendingLifeOccurrencesParams{
+		ConversationID: conversationID, Limit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list pending life occurrences: %w", err)
+	}
+	occurrences := make([]life.Occurrence, 0, len(rows))
+	for _, row := range rows {
+		var friends []string
+		if len(row.FriendSlugs) > 0 {
+			if err := json.Unmarshal(row.FriendSlugs, &friends); err != nil {
+				return nil, fmt.Errorf("decode friends of %s: %w", row.EventID, err)
+			}
+		}
+		var impact life.Impact
+		if len(row.MoodImpact) > 0 {
+			if err := json.Unmarshal(row.MoodImpact, &impact); err != nil {
+				return nil, fmt.Errorf("decode impact of %s: %w", row.EventID, err)
+			}
+		}
+		occurrences = append(occurrences, life.Occurrence{
+			EventID:   row.EventID,
+			SlotAt:    row.SlotAt.Time,
+			Text:      row.Text,
+			PlaceSlug: row.PlaceSlug.String,
+			NewsTopic: row.NewsTopic.String,
+			Friends:   friends,
+			Impact:    impact,
+			TellUser:  row.TellUser,
+		})
+	}
+	return occurrences, nil
+}

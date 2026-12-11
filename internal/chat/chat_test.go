@@ -342,3 +342,84 @@ func TestStateTellsLatestSessionAndBusy(t *testing.T) {
 		t.Fatalf("state = %+v", state)
 	}
 }
+
+type blockingCompaction struct {
+	entered chan string
+	release chan struct{}
+}
+
+func (b *blockingCompaction) Await(context.Context, string) error { return nil }
+
+func (b *blockingCompaction) AfterSession(_ context.Context, conversationID string) {
+	b.entered <- conversationID
+	<-b.release
+}
+
+// ответ доставляется до сжатия: клиент не ждёт вложенный прогон
+func TestSessionCompletionDoesNotWaitForCompaction(t *testing.T) {
+	agentImpl := &fakeAgent{events: []core.Event{
+		{Kind: core.EventCompleted, Text: "готово"},
+	}}
+	service := newService(agentImpl, &fakeStore{})
+	compaction := &blockingCompaction{entered: make(chan string, 1), release: make(chan struct{})}
+	service.Compaction = compaction
+	turn, err := service.Send(context.Background(), "u1", "c1", "hi")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	select {
+	case conversationID := <-compaction.entered:
+		if conversationID != turn.ConversationID {
+			t.Fatalf("compaction started for %q", conversationID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("compaction did not start after the turn")
+	}
+	// сжатие ещё держится, а поток уже закрыт и итоговое событие получено
+	events, _, _, err := service.Subscribe(turn.SessionID, 0)
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	if len(events) == 0 || events[len(events)-1].Data.Kind != core.EventCompleted {
+		t.Fatalf("events = %+v", events)
+	}
+	close(compaction.release)
+}
+
+// реплика во время сжатия ждёт его завершения, а не отклоняется
+func TestSendWaitsForRunningCompaction(t *testing.T) {
+	service := newService(&fakeAgent{}, &fakeStore{owner: "u1"})
+	service.Compaction = &slowCompaction{released: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Send(context.Background(), "u1", "c1", "hi")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("send returned before compaction finished: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	service.Compaction.(*slowCompaction).release()
+	if err := <-done; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+}
+
+type slowCompaction struct {
+	released chan struct{}
+	once     sync.Once
+}
+
+func (s *slowCompaction) Await(ctx context.Context, _ string) error {
+	select {
+	case <-s.released:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *slowCompaction) AfterSession(context.Context, string) {}
+
+func (s *slowCompaction) release() { s.once.Do(func() { close(s.released) }) }

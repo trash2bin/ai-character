@@ -16,6 +16,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/busy"
 	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/compaction"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
 	"github.com/trash2bin/ai-character/internal/life"
@@ -50,6 +51,9 @@ type App struct {
 	Character *character.Composer
 	Mood      *mood.Service
 	News      *news.Collector
+	// Compaction сводит длинные диалоги, Worker запускает её в фоне.
+	Compaction       *compaction.Service
+	CompactionWorker *compaction.Worker
 }
 
 func New(deps Deps) (*App, error) {
@@ -113,9 +117,80 @@ func New(deps Deps) (*App, error) {
 		return nil, fmt.Errorf("app: register front: %w", err)
 	}
 	jobRegistry := jobs.NewRegistry()
-	jobService, err := agent.NewService(agent.Dependencies{
+	jobService, err := jobServiceOf(deps, storage, router, metrics, jobRegistry)
+	if err != nil {
+		return nil, err
+	}
+	// сводка это отдельный прогон со своим бюджетом турнов: лимит задания здесь не годится
+	summaryRegistry := jobs.NewRegistry()
+	summaryService, err := jobServiceOf(deps, storage, router, metrics, summaryRegistry)
+	if err != nil {
+		return nil, err
+	}
+	summaryBudget := budgetFor(deps.Config, deps.Config.Compaction.MaxTurns, backgroundModel(deps.Config))
+	storage.SetSummaryBudget(summaryBudget)
+	composer := &character.Composer{
+		Reader:     storage,
+		Writer:     storage,
+		Mood:       storage,
+		News:       newsCollector,
+		Notes:      storage,
+		NotesLimit: deps.Config.Compaction.MaxNotes,
+		Log:        deps.Log,
+		ID:         deps.Config.Character.ID,
+		Limit:      deps.Config.Character.PromptBytes,
+	}
+	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
+	lifeEngine := &life.Engine{
+		Mood:    moodService,
+		CatchUp: life.NewService(storage, lifeLocation(deps.Config.Life.Timezone), deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
+		Publisher: &life.Publisher{
+			Store: storage,
+		},
+		Log: deps.Log,
+	}
+	busySet := busy.New()
+	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
+	compactionSettings := deps.Config.Compaction.Thresholds()
+	compactionSettings.Model = backgroundModel(deps.Config)
+	storage.SetCompactionSettings(compactionSettings)
+	// прогон сводки не помечает диалог занятым: реплика ждёт его через Await, а не получает отказ
+	summaryRunner := &jobs.Runner{Service: summaryService, Front: FrontID, Registry: summaryRegistry, Logger: deps.Log}
+	compactor := &compaction.Service{
+		Store:    storage,
+		Runner:   summaryRunner,
+		Prompter: composer,
+		Log:      deps.Log,
+		Meter:    metrics,
+		Settings: compactionSettings,
+	}
+	compactionWorker := &compaction.Worker{Service: compactor, Log: deps.Log}
+	turns := &chat.Service{
+		Agent:       service,
+		Store:       storage,
+		Busy:        busySet,
+		Log:         deps.Log,
+		Front:       FrontID,
+		Prompts:     composer,
+		Life:        lifeEngine,
+		News:        newsCollector,
+		Compaction:  compactionWorker,
+		CharacterID: deps.Config.Character.ID,
+		BufferSize:  chat.BufferSize,
+		Retention:   chat.Retention,
+	}
+	return &App{
+		Service: service, Jobs: runner, Chat: turns, Store: storage,
+		Character: composer, Mood: moodService, News: newsCollector,
+		Compaction: compactor, CompactionWorker: compactionWorker,
+	}, nil
+}
+
+// второй экземпляр сервиса ядра: у фоновых прогонов свои тулы и свой бюджет.
+func jobServiceOf(deps Deps, storage *pgstore.Store, router *llm.Router, metrics meter.Meter, registry *jobs.Registry) (*agent.Service, error) {
+	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
-		Tools:         jobRegistry.Provider,
+		Tools:         registry.Provider,
 		Sessions:      storage,
 		Plans:         storage,
 		SessionSink:   storage,
@@ -129,46 +204,10 @@ func New(deps Deps) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: assemble job service: %w", err)
 	}
-	if err := jobService.RegisterFront(FrontID); err != nil {
+	if err := service.RegisterFront(FrontID); err != nil {
 		return nil, fmt.Errorf("app: register job front: %w", err)
 	}
-	composer := &character.Composer{
-		Reader: storage,
-		Writer: storage,
-		Mood:   storage,
-		News:   newsCollector,
-		Log:    deps.Log,
-		ID:     deps.Config.Character.ID,
-		Limit:  deps.Config.Character.PromptBytes,
-	}
-	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
-	lifeEngine := &life.Engine{
-		Mood:    moodService,
-		CatchUp: life.NewService(storage, lifeLocation(deps.Config.Life.Timezone), deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
-		Publisher: &life.Publisher{
-			Store: storage,
-		},
-		Log: deps.Log,
-	}
-	busySet := busy.New()
-	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
-	turns := &chat.Service{
-		Agent:       service,
-		Store:       storage,
-		Busy:        busySet,
-		Log:         deps.Log,
-		Front:       FrontID,
-		Prompts:     composer,
-		Life:        lifeEngine,
-		News:        newsCollector,
-		CharacterID: deps.Config.Character.ID,
-		BufferSize:  chat.BufferSize,
-		Retention:   chat.Retention,
-	}
-	return &App{
-		Service: service, Jobs: runner, Chat: turns, Store: storage,
-		Character: composer, Mood: moodService, News: newsCollector,
-	}, nil
+	return service, nil
 }
 
 // неизвестная зона уже отсеяна конфигурацией, здесь достаточно UTC как запасного варианта.
@@ -251,6 +290,14 @@ func registryOf(cfg config.Config) llm.Registry {
 // бюджет одинаков для всех пользователей: тарифов в демо нет, значения из окружения.
 func budgetOf(cfg config.Config) core.Budget {
 	return budgetFor(cfg, cfg.Budget.MaxTurns, cfg.LLM.ChatModel)
+}
+
+// сводку пишет фоновая модель: она дешевле диалоговой и не участвует в разговоре.
+func backgroundModel(cfg config.Config) string {
+	if cfg.LLM.BackgroundModel != "" {
+		return cfg.LLM.BackgroundModel
+	}
+	return cfg.LLM.ChatModel
 }
 
 // задание получает фоновую модель и малое число турнов: результат структурный.

@@ -118,6 +118,19 @@ type CityPlace struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type CompactionRun struct {
+	ID             int64
+	ConversationID string
+	Trigger        string
+	BeforeTokens   int32
+	AfterTokens    int32
+	SummaryID      pgtype.Int8
+	Model          string
+	CostUsd        float64
+	Error          string
+	At             pgtype.Timestamptz
+}
+
 type Conversation struct {
 	ID            string
 	UserID        string
@@ -130,6 +143,26 @@ type ConversationNews struct {
 	NewsID         int64
 	Reason         string
 	SelectedAt     pgtype.Timestamptz
+}
+
+type ConversationNote struct {
+	ConversationID string
+	Seq            int64
+	Kind           string
+	Text           string
+	SourceRef      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+type ConversationSummary struct {
+	ID             int64
+	ConversationID string
+	Narrative      string
+	OpenThreads    []byte
+	CoversUntilSeq int64
+	Status         string
+	Model          string
+	CreatedAt      pgtype.Timestamptz
 }
 
 type LifeArc struct {

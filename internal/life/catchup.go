@@ -20,6 +20,7 @@ type Occurrence struct {
 
 type Store interface {
 	ActiveLifeEvents(ctx context.Context) ([]Event, error)
+	PendingLifeOccurrences(ctx context.Context, conversationID string, limit int) ([]Occurrence, error)
 	LastLifeSlot(ctx context.Context, conversationID string) (Decision, bool, error)
 	RecordLifeSlot(ctx context.Context, conversationID string, decision Decision) (Decision, bool, error)
 	RecordLifeOccurrence(ctx context.Context, conversationID string, occurrence Occurrence) error
@@ -58,6 +59,22 @@ func NewService(store Store, location *time.Location, maxPublications, maxSlots 
 
 // подменяет часы, нужна для проверок на фиксированном времени
 func (s *Service) UseClock(now func() time.Time) { s.now = now }
+
+// MaxPublications возвращает предел публикаций за одну паузу.
+func (s *Service) MaxPublications() int { return s.maxPublications }
+
+// Split делит наступившее на публикуемое по отдельности и схлопнутое.
+func Split(occurred []Occurrence, maxPublications int) (published, collapsed []Occurrence) {
+	return split(occurred, maxPublications)
+}
+
+// Pending отдаёт наступившие, но ещё не опубликованные события: вставка могла быть отложена.
+func (s *Service) Pending(ctx context.Context, conversationID string) ([]Occurrence, error) {
+	if conversationID == "" {
+		return nil, nil
+	}
+	return s.store.PendingLifeOccurrences(ctx, conversationID, 50)
+}
 
 func (s *Service) CatchUp(ctx context.Context, conversationID string) (Result, error) {
 	current := SlotOf(s.now(), s.location)

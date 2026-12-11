@@ -30,6 +30,8 @@ type Publication struct {
 // Writer вторая дверь записи: номер выдаёт приложение, вставка идемпотентна по источнику.
 type Writer interface {
 	AppendMachineMessage(ctx context.Context, conversationID string, publication Publication) (int64, bool, error)
+	// MarkPublished закрывает событие без отдельного сообщения: оно ушло строкой остатка
+	MarkPublished(ctx context.Context, conversationID string, occurrence Occurrence) error
 }
 
 type Publisher struct {
@@ -53,6 +55,8 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 			written++
 		}
 	}
+	// строка остатка без единой публикации выглядела бы взятой из ниоткуда:
+	// такие события остаются непомеченными и ждут следующей попытки
 	if len(collapsed) == 0 || written == 0 {
 		return written, nil
 	}
@@ -66,6 +70,13 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 	}
 	if inserted && seq > 0 {
 		written++
+	}
+	// схлопнутые события закрываются без своих сообщений: иначе следующий ход
+	// опубликует их по отдельности и лимит паузы перестанет действовать
+	for _, occurrence := range collapsed {
+		if err := p.Store.MarkPublished(ctx, conversationID, occurrence); err != nil {
+			return written, fmt.Errorf("mark collapsed %s: %w", occurrence.EventID, err)
+		}
 	}
 	return written, nil
 }
@@ -143,10 +154,20 @@ func (e *Engine) BeforeTurn(ctx context.Context, conversationID string) {
 			}
 		}
 	}
-	if len(result.Published) == 0 {
+	// публикуется всё непомеченное, включая отложенное прошлым ходом: лимит паузы
+	// применяется и к накопленному, иначе отложенные ходы обойдут его
+	pending := result.Published
+	if left, err := e.CatchUp.Pending(ctx, conversationID); err != nil {
+		e.log().Warn("pending life publications are not read", "conversation_id", conversationID, "error", err)
+	} else {
+		pending = left
+	}
+	published, collapsed := Split(pending, e.CatchUp.MaxPublications())
+	collapsed = append(result.Collapsed, collapsed...)
+	if len(published) == 0 && len(collapsed) == 0 {
 		return
 	}
-	written, err := e.Publisher.Publish(ctx, conversationID, result.Published, result.Collapsed)
+	written, err := e.Publisher.Publish(ctx, conversationID, published, collapsed)
 	if err != nil {
 		e.log().Warn("life publication failed", "conversation_id", conversationID, "error", err)
 		return

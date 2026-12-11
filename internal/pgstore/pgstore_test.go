@@ -38,9 +38,10 @@ func seedConversation(t *testing.T, s *Store, conversationID string, seq int64) 
 		ID:             "s-" + conversationID,
 		UserID:         userID,
 		ConversationID: conversationID,
-		Status:         core.StatusRunning,
-		CommitSeq:      seq,
-		UpdatedAtUnix:  time.Now().Unix(),
+		// завершённый ход: публикация и сборка контекста считают сессию законченной
+		Status:        core.StatusSucceeded,
+		CommitSeq:     seq,
+		UpdatedAtUnix: time.Now().Unix(),
 	}
 	if err := s.CommitTurn(ctx, state, []core.Message{textMessage(core.RoleUser, "привет")}); err != nil {
 		t.Fatalf("seed commit: %v", err)

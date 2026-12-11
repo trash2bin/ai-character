@@ -85,10 +85,14 @@ func run() error {
 		Life:          &life.Admin{Store: built.Store},
 		Mood:          built.Mood,
 		News:          built.News,
+		Compaction:    built.Compaction,
 		Admin:         cfg.Admin,
 		Static:        assets,
 		InFlight:      inFlight,
 	}))
+
+	// сжатие простаивающих диалогов идёт отдельной горутиной и гаснет вместе с процессом
+	go built.CompactionWorker.Run(ctx)
 
 	errs := make(chan error, 1)
 	go func() {

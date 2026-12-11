@@ -3,6 +3,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,11 @@ func IsUser(userID string) bool {
 	return strings.HasPrefix(userID, prefix)
 }
 
+// сводка это задание с собственным бюджетом турнов.
+func IsSummaryUser(userID string) bool {
+	return strings.HasPrefix(userID, prefix+"compaction")
+}
+
 // объявление тула-результата: схема уходит модели, проверка остаётся в приложении.
 type ResultSpec struct {
 	Name        string
@@ -42,6 +48,39 @@ type ResultSpec struct {
 	Validate      func(json.RawMessage) error
 }
 
+// Decode читает аргументы тула строго: лишние поля отбиваются до проверки значений,
+// даже если провайдер модели схему не соблюдает.
+func Decode[In any](args json.RawMessage) (In, error) {
+	var in In
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&in); err != nil {
+		return in, err
+	}
+	return in, nil
+}
+
+// Result объявляет тул-результат из типа аргументов: схема строится тем же
+// генератором, что у ядра, поэтому объявление не может разойтись с проверкой.
+func Result[In any](name, description string, timeoutMillis int, check func(In) error) (ResultSpec, error) {
+	raw, err := agenttools.SchemaOf[In]()
+	if err != nil {
+		return ResultSpec{}, fmt.Errorf("tool %q schema: %w", name, err)
+	}
+	spec := ResultSpec{Name: name, Description: description, Schema: raw, TimeoutMillis: timeoutMillis}
+	if check == nil {
+		return spec, nil
+	}
+	spec.Validate = func(args json.RawMessage) error {
+		in, err := Decode[In](args)
+		if err != nil {
+			return fmt.Errorf("tool %q arguments: %w", name, err)
+		}
+		return check(in)
+	}
+	return spec, nil
+}
+
 // вход вложенного прогона.
 type Spec struct {
 	Kind           string
@@ -50,6 +89,8 @@ type Spec struct {
 	Prompt         string
 	Result         ResultSpec
 	Extra          []tools.Builder
+	// OnSession сообщает идентификатор сессии прогона: по нему считается стоимость
+	OnSession func(sessionID string)
 }
 
 // хранит единственный принятый результат задания.
@@ -135,6 +176,9 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (json.RawMessage, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start job session: %w", err)
+	}
+	if spec.OnSession != nil {
+		spec.OnSession(session.ID)
 	}
 	if err := drain(ctx, session.Events); err != nil {
 		return nil, err

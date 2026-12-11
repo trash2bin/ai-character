@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/trash2bin/ai-character/internal/compaction"
 )
 
 // Secret печатается и сериализуется как маска, чтобы ключи не утекали в логи
@@ -123,6 +125,10 @@ type Compaction struct {
 	TailMessages   int
 	TailTokens     int
 	MaxTurns       int
+	MaxNotes       int
+	MaxThreads     int
+	MaxNarrative   int
+	Tick           time.Duration
 }
 
 var thinkingLevels = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "max": true}
@@ -176,8 +182,12 @@ func Load(lookup Lookup) (Config, error) {
 			SoftTokens:     r.integer("COMPACTION_SOFT_TOKENS", 30000),
 			IdleBeforeSoft: r.duration("COMPACTION_IDLE_BEFORE_SOFT", 30*time.Minute),
 			TailMessages:   r.integer("COMPACTION_TAIL_MESSAGES", 20),
-			TailTokens:     r.integer("COMPACTION_TAIL_TOKENS", 20000),
+			TailTokens:     r.integer("COMPACTION_TAIL_TOKENS", 10000),
 			MaxTurns:       r.integer("COMPACTION_MAX_TURNS", 5),
+			MaxNotes:       r.integer("COMPACTION_MAX_NOTES", 20),
+			MaxThreads:     r.integer("COMPACTION_MAX_THREADS", 10),
+			MaxNarrative:   r.integer("COMPACTION_MAX_NARRATIVE", 1200),
+			Tick:           r.duration("COMPACTION_TICK", 5*time.Minute),
 		},
 		Jobs: Jobs{
 			MaxTurns: r.integer("JOB_MAX_TURNS", 4),
@@ -229,10 +239,9 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.LLM.InputPerMillion >= 0, "LLM_INPUT_PER_MILLION cannot be negative")
 	r.check(cfg.LLM.OutputPerMillion >= 0, "LLM_OUTPUT_PER_MILLION cannot be negative")
 	r.check(cfg.Auth.TTL > 0, "AUTH_COOKIE_TTL must be positive")
-	r.check(cfg.Compaction.SoftTokens > 0 && cfg.Compaction.SoftTokens < cfg.Compaction.HardTokens, "COMPACTION_SOFT_TOKENS must be positive and below COMPACTION_HARD_TOKENS")
 	r.check(cfg.Compaction.IdleBeforeSoft > 0, "COMPACTION_IDLE_BEFORE_SOFT must be positive")
-	r.check(cfg.Compaction.TailMessages > 0 && cfg.Compaction.TailTokens > 0, "compaction tail limits must be positive")
 	r.check(cfg.Compaction.MaxTurns > 0, "COMPACTION_MAX_TURNS must be positive")
+	r.check(cfg.Compaction.Thresholds().Validate() == nil, "compaction thresholds must agree: tail fits in half of soft, hard covers soft plus tail")
 	r.check(cfg.Budget.MaxTurns > 0, "BUDGET_MAX_TURNS must be positive")
 	r.check(cfg.Budget.MaxToolCalls > 0, "BUDGET_MAX_TOOL_CALLS must be positive")
 	r.check(cfg.Budget.MaxCostUSD > 0, "BUDGET_MAX_COST_USD must be positive")
@@ -382,5 +391,20 @@ func (r *reader) duration(key string, fallback time.Duration) time.Duration {
 func (r *reader) check(ok bool, problem string) {
 	if !ok {
 		r.problems = append(r.problems, problem)
+	}
+}
+
+// пороги сжатия в терминах домена: связи между ними проверяются в одном месте.
+func (c Compaction) Thresholds() compaction.Settings {
+	return compaction.Settings{
+		SoftTokens:       c.SoftTokens,
+		HardTokens:       c.HardTokens,
+		TailMessages:     c.TailMessages,
+		TailBudgetTokens: c.TailTokens,
+		MaxNotes:         c.MaxNotes,
+		MaxThreads:       c.MaxThreads,
+		MaxNarrative:     c.MaxNarrative,
+		Idle:             c.IdleBeforeSoft,
+		Tick:             c.Tick,
 	}
 }

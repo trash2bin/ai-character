@@ -49,9 +49,14 @@ func (s *Store) EnsureOpening(ctx context.Context, conversationID, text string) 
 	if err != nil {
 		return chat.StoredMessage{}, fmt.Errorf("encode opening parts: %w", err)
 	}
+	// номер берётся из общего счётчика: заметка могла занять первый номер
+	seq, err := nextSeq(ctx, q, conversationID)
+	if err != nil {
+		return chat.StoredMessage{}, err
+	}
 	if err := q.InsertMessage(ctx, sqlcdb.InsertMessageParams{
 		ConversationID: conversationID,
-		Seq:            1,
+		Seq:            seq,
 		Role:           string(core.RoleAssistant),
 		Parts:          parts,
 	}); err != nil {
@@ -67,7 +72,7 @@ func (s *Store) EnsureOpening(ctx context.Context, conversationID, text string) 
 		return chat.StoredMessage{}, fmt.Errorf("commit opening: %w", err)
 	}
 	return chat.StoredMessage{
-		Seq:     1,
+		Seq:     seq,
 		Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: text}}},
 	}, nil
 }

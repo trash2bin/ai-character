@@ -285,6 +285,60 @@ func (q *Queries) ListLifeEvents(ctx context.Context) ([]ListLifeEventsRow, erro
 	return items, nil
 }
 
+const listPendingLifeOccurrences = `-- name: ListPendingLifeOccurrences :many
+select o.event_id, o.slot_at, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact, e.tell_user
+from life_occurrences o
+join life_events e on e.id = o.event_id
+where o.conversation_id = $1 and not o.published and e.tell_user
+order by o.slot_at
+limit $2
+`
+
+type ListPendingLifeOccurrencesParams struct {
+	ConversationID string
+	Limit          int32
+}
+
+type ListPendingLifeOccurrencesRow struct {
+	EventID     string
+	SlotAt      pgtype.Timestamptz
+	Text        string
+	PlaceSlug   pgtype.Text
+	NewsTopic   pgtype.Text
+	FriendSlugs []byte
+	MoodImpact  []byte
+	TellUser    bool
+}
+
+func (q *Queries) ListPendingLifeOccurrences(ctx context.Context, arg ListPendingLifeOccurrencesParams) ([]ListPendingLifeOccurrencesRow, error) {
+	rows, err := q.db.Query(ctx, listPendingLifeOccurrences, arg.ConversationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingLifeOccurrencesRow
+	for rows.Next() {
+		var i ListPendingLifeOccurrencesRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.SlotAt,
+			&i.Text,
+			&i.PlaceSlug,
+			&i.NewsTopic,
+			&i.FriendSlugs,
+			&i.MoodImpact,
+			&i.TellUser,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markLifeOccurrencePublished = `-- name: MarkLifeOccurrencePublished :exec
 update life_occurrences
 set published = true

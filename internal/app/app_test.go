@@ -16,6 +16,7 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/compaction"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
 	"github.com/trash2bin/ai-character/internal/jobs"
@@ -353,5 +354,74 @@ func TestChatReadsRestoreConversation(t *testing.T) {
 	}
 	if _, err := built.Chat.State(ctx, "u-other", "c-read"); !errors.Is(err, chat.ErrNotFound) {
 		t.Fatalf("foreign state err = %v", err)
+	}
+}
+
+// blockingRunner держит вложенный прогон сводки, пока тест не отпустит его.
+type blockingRunner struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingRunner) Run(ctx context.Context, spec jobs.Spec) (json.RawMessage, error) {
+	r.once.Do(func() { close(r.started) })
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if spec.Kind == "compaction-hint" {
+		return json.RawMessage(`{"important":["обещала рассказать про кино"]}`), nil
+	}
+	return json.RawMessage(`{"narrative":"жили были","open_threads":[]}`), nil
+}
+
+// реплика во время сжатия встаёт в очередь, а не получает отказ
+func TestReplyDuringCompactionIsNotRejected(t *testing.T) {
+	built := newTestApp(t, &llm.ScriptedClient{})
+	ctx := context.Background()
+	for i, text := range []string{"здравствуй", "как дела"} {
+		turn, err := built.Chat.Send(ctx, "u-compact", "c-compact", text)
+		if err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		waitForTurn(t, built, turn.SessionID)
+	}
+
+	runner := &blockingRunner{started: make(chan struct{}), release: make(chan struct{})}
+	built.Compaction.Runner = runner
+	built.Compaction.Settings = compaction.Settings{
+		SoftTokens: 4000, HardTokens: 5000, TailMessages: 1, TailBudgetTokens: 200,
+		MaxNotes: 20, MaxThreads: 2, MaxNarrative: 60,
+		Idle: time.Minute, Tick: time.Minute,
+	}
+	done := make(chan error, 1)
+	go func() { done <- built.Compaction.Compact(ctx, "c-compact", compaction.TriggerHard) }()
+	select {
+	case <-runner.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("compaction never started")
+	}
+
+	replied := make(chan error, 1)
+	go func() {
+		_, err := built.Chat.Send(ctx, "u-compact", "c-compact", "а пока поговорим")
+		replied <- err
+	}()
+	select {
+	case err := <-replied:
+		if err != nil {
+			t.Fatalf("reply during compaction: %v", err)
+		}
+	case <-time.After(200 * time.Millisecond):
+		// ждёт сжатия: именно этого требует спека
+	}
+	close(runner.release)
+	if err := <-done; err != nil && !errors.Is(err, compaction.ErrNotNeeded) {
+		t.Fatalf("compaction: %v", err)
+	}
+	if err := <-replied; err != nil {
+		t.Fatalf("reply after compaction: %v", err)
 	}
 }

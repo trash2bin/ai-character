@@ -32,6 +32,11 @@ func (f *fakeStore) putSlot(t *testing.T, value string) {
 
 func (f *fakeStore) ActiveLifeEvents(context.Context) ([]Event, error) { return f.events, nil }
 
+// отложенных публикаций в фейке нет: тесты догона их не заводят
+func (f *fakeStore) PendingLifeOccurrences(context.Context, string, int) ([]Occurrence, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) LastLifeSlot(_ context.Context, _ string) (Decision, bool, error) {
 	var last Decision
 	for _, decision := range f.slots {

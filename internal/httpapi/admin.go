@@ -20,6 +20,10 @@ func (d Deps) adminRoutes(mux *http.ServeMux) {
 		mux.Handle("GET /api/admin/news", d.newsStatus())
 		mux.Handle("POST /api/admin/news/refresh", d.refreshNews())
 	}
+	if d.Compaction != nil {
+		mux.Handle("GET /api/admin/compaction", d.compactionJournal())
+		mux.Handle("POST /api/admin/compaction/rollback", d.rollbackSummary())
+	}
 	if d.Life != nil {
 		mux.Handle("GET /api/admin/life", d.lifeCatalog())
 		mux.Handle("PUT /api/admin/life/events/{slug}", d.saveLifeEvent())
@@ -37,6 +41,8 @@ func adminActions(w http.ResponseWriter, r *http.Request) {
 			"GET /api/admin/life",
 			"PUT /api/admin/life/events/{slug}",
 			"PUT /api/admin/life/arcs/{slug}",
+			"GET /api/admin/compaction",
+			"POST /api/admin/compaction/rollback",
 			"PUT /api/admin/mood",
 			"POST /api/admin/mood/reset",
 		},

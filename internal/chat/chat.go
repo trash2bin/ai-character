@@ -78,6 +78,12 @@ type NewsRefresher interface {
 	MaybeRefresh(ctx context.Context)
 }
 
+// сжатие контекста: очередь реплики на время прогона и проверка после хода.
+type Compaction interface {
+	Await(ctx context.Context, conversationID string) error
+	AfterSession(ctx context.Context, conversationID string)
+}
+
 // системный промпт хода и первая реплика из канона.
 type Prompts interface {
 	Prompt(ctx context.Context, conversationID string) (string, int, error)
@@ -125,6 +131,7 @@ type Service struct {
 	Prompts     Prompts
 	Life        Life
 	News        NewsRefresher
+	Compaction  Compaction
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
@@ -164,6 +171,12 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	if s.News != nil {
 		s.News.MaybeRefresh(ctx)
 	}
+	// реплика во время сжатия не отклоняется: она ждёт завершения прогона
+	if s.Compaction != nil {
+		if err := s.Compaction.Await(ctx, conversationID); err != nil {
+			return Turn{}, fmt.Errorf("wait for compaction: %w", err)
+		}
+	}
 	prompt, version, err := s.prompt(ctx, conversationID)
 	if err != nil {
 		return Turn{}, err
@@ -196,7 +209,7 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	}
 	s.sessions[session.ID] = &record{buf: buf, userID: userID, conversationID: session.ConversationID}
 	s.mu.Unlock()
-	go s.drain(session.ID, buf, session.Events)
+	go s.drain(session.ID, session.ConversationID, buf, session.Events)
 
 	return Turn{ConversationID: session.ConversationID, SessionID: session.ID}, nil
 }
@@ -363,11 +376,15 @@ func (s *Service) FinalText(ctx context.Context, sessionID string) (string, erro
 	return "", nil
 }
 
-func (s *Service) drain(sessionID string, buf *buffer, events <-chan core.Event) {
+func (s *Service) drain(sessionID, conversationID string, buf *buffer, events <-chan core.Event) {
 	for event := range events {
 		buf.publish(event)
 	}
 	buf.close()
+	// ответ уже доставлен: сжатие идёт после хода и никого не задерживает
+	if s.Compaction != nil {
+		s.Compaction.AfterSession(context.WithoutCancel(context.Background()), conversationID)
+	}
 	time.AfterFunc(s.retention(), func() {
 		s.mu.Lock()
 		delete(s.sessions, sessionID)

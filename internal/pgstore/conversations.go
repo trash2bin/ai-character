@@ -103,7 +103,14 @@ func conversationFrom(row sqlcdb.Conversation) core.Conversation {
 // Синтетический пользователь задания получает урезанный бюджет турнов.
 func (s *Store) ResolveBudget(_ context.Context, userID string) (core.Budget, error) {
 	budget := s.budget
-	if jobs.IsUser(userID) {
+	switch {
+	case jobs.IsSummaryUser(userID):
+		if s.summaryBudget.MaxTurns > 0 {
+			budget = s.summaryBudget
+		} else {
+			budget = s.jobBudget
+		}
+	case jobs.IsUser(userID):
 		budget = s.jobBudget
 	}
 	budget.ModelFallbacks = append([]string(nil), budget.ModelFallbacks...)

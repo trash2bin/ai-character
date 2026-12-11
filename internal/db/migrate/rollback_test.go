@@ -1,4 +1,4 @@
-// Проверка отката схемы: миграция новостей должна сниматься и накатываться обратно.
+// Проверка отката схемы: все миграции должны сниматься и накатываться обратно.
 package migrate_test
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/dbtest"
 )
 
-func TestCityNewsMigrationRollsBackAndUp(t *testing.T) {
+func TestSchemaRollsBackAndUp(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 
@@ -24,11 +24,18 @@ func TestCityNewsMigrationRollsBackAndUp(t *testing.T) {
 	if !exists("news_items") || !exists("news_sources") || !exists("conversation_news") {
 		t.Fatal("migrations did not create the news tables")
 	}
+	if !exists("conversation_notes") || !exists("conversation_summaries") || !exists("compaction_runs") {
+		t.Fatal("migrations did not create the compaction tables")
+	}
 
 	if _, err := migrate.Down(ctx, pool); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	for _, table := range []string{"news_items", "news_sources", "news_source_state", "city_places", "conversation_news"} {
+	tables := []string{
+		"news_items", "news_sources", "news_source_state", "city_places", "conversation_news",
+		"conversation_notes", "conversation_summaries", "compaction_runs",
+	}
+	for _, table := range tables {
 		if exists(table) {
 			t.Fatalf("%s survived the rollback", table)
 		}
@@ -38,10 +45,12 @@ func TestCityNewsMigrationRollsBackAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-	if version < 5 {
+	if version < 6 {
 		t.Fatalf("version = %d, want the news schema back", version)
 	}
-	if !exists("news_items") {
-		t.Fatal("news_items is missing after the second up")
+	for _, table := range []string{"news_items", "conversation_notes", "conversation_summaries", "compaction_runs"} {
+		if !exists(table) {
+			t.Fatalf("%s is missing after the second up", table)
+		}
 	}
 }

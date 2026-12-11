@@ -79,17 +79,6 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) er
 	return err
 }
 
-const lastMessageSeq = `-- name: LastMessageSeq :one
-select coalesce(max(seq), 0)::bigint as seq from messages where conversation_id = $1
-`
-
-func (q *Queries) LastMessageSeq(ctx context.Context, conversationID string) (int64, error) {
-	row := q.db.QueryRow(ctx, lastMessageSeq, conversationID)
-	var seq int64
-	err := row.Scan(&seq)
-	return seq, err
-}
-
 const loadHistory = `-- name: LoadHistory :many
 select role, parts from messages where conversation_id = $1 order by seq
 `

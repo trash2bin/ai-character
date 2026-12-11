@@ -58,6 +58,28 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	}
 }
 
+// пороги связаны: несогласованные значения не должны доехать до запуска
+func TestCompactionThresholdsMustAgree(t *testing.T) {
+	load := func(overrides map[string]string) (Config, error) {
+		values := valid()
+		for key, value := range overrides {
+			values[key] = value
+		}
+		return Load(lookupFrom(values))
+	}
+	if _, err := load(nil); err != nil {
+		t.Fatalf("defaults are rejected: %v", err)
+	}
+	// хвост больше половины мягкого порога: после сжатия контекст снова перевалит порог
+	if _, err := load(map[string]string{"COMPACTION_TAIL_TOKENS": "20000", "COMPACTION_SOFT_TOKENS": "30000"}); err == nil {
+		t.Fatal("tail budget above half of soft threshold is accepted")
+	}
+	// жёсткий порог ниже мягкого с хвостом: сжатие не сможет уложиться в бюджет
+	if _, err := load(map[string]string{"COMPACTION_HARD_TOKENS": "35000", "COMPACTION_TAIL_TOKENS": "12000", "COMPACTION_SOFT_TOKENS": "30000"}); err == nil {
+		t.Fatal("hard threshold below soft plus tail is accepted")
+	}
+}
+
 func TestNewsSettingsAreValidated(t *testing.T) {
 	env := valid()
 	env["NEWS_LIMIT"] = "0"

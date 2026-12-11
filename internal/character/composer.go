@@ -41,6 +41,11 @@ type NewsReader interface {
 	NewsLines(ctx context.Context, conversationID string) ([]string, error)
 }
 
+// скрытый поток: заметки о событиях жизни, которых человек не видит.
+type NotesReader interface {
+	NoteLines(ctx context.Context, conversationID string, limit int) ([]string, error)
+}
+
 type Composer struct {
 	Reader Reader
 	// Writer необязателен: без него правки канона из приёмки недоступны.
@@ -49,6 +54,10 @@ type Composer struct {
 	Mood MoodReader
 	// News необязателен: без него в контексте нет блока новостей.
 	News NewsReader
+	// Notes необязателен: без него в контексте нет скрытых заметок.
+	Notes NotesReader
+	// NotesLimit ограничивает блок заметок: они не сжимаются сводкой.
+	NotesLimit int
 	// Log необязателен: без него причины пропущенных блоков не видны
 	Log   *slog.Logger
 	ID    string
@@ -103,6 +112,17 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 			context.News = lines
 		} else if c.Log != nil {
 			c.Log.Warn("news are not in the context", "conversation", conversationID, "error", err)
+		}
+	}
+	if c.Notes != nil && conversationID != "" {
+		limit := c.NotesLimit
+		if limit <= 0 {
+			limit = 20
+		}
+		if lines, err := c.Notes.NoteLines(ctx, conversationID, limit); err == nil {
+			context.Notes = lines
+		} else if c.Log != nil {
+			c.Log.Warn("notes are not in the context", "conversation", conversationID, "error", err)
 		}
 	}
 	text, err := Build(context, c.Limit)

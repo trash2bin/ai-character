@@ -63,6 +63,14 @@ from life_occurrences
 where conversation_id = $1
 group by event_id;
 
+-- name: ListPendingLifeOccurrences :many
+select o.event_id, o.slot_at, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact, e.tell_user
+from life_occurrences o
+join life_events e on e.id = o.event_id
+where o.conversation_id = $1 and not o.published and e.tell_user
+order by o.slot_at
+limit $2;
+
 -- name: MarkLifeOccurrencePublished :exec
 update life_occurrences
 set published = true

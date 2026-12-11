@@ -18,11 +18,22 @@ import (
 // источник машинного сообщения; пометка нужна фронту и разбору, модель видит его как своё.
 const MachineSource = "machine"
 
+// публикация пришла во время хода: вставка откладывается до его конца.
+var ErrSessionRunning = errors.New("a session is running in this dialog")
+
 // AppendMachineMessage выдаёт номер тем же счётчиком под блокировкой диалога и не трогает состояние сессии.
 // Возвращает номер и признак вставки: повторная публикация того же источника отклоняется индексом.
 func (s *Store) AppendMachineMessage(ctx context.Context, conversationID string, publication life.Publication) (int64, bool, error) {
 	if publication.SourceRef == "" {
 		return 0, false, errors.New("machine message requires a source reference")
+	}
+	// пауза вставке не мешает: висящий вызов продолжает ждать, но идущий ход мешает
+	running, err := s.SessionRunning(ctx, conversationID)
+	if err != nil {
+		return 0, false, err
+	}
+	if running {
+		return 0, false, ErrSessionRunning
 	}
 	parts, err := json.Marshal([]core.Part{{Kind: "text", Text: publication.Text}})
 	if err != nil {
@@ -40,7 +51,8 @@ func (s *Store) AppendMachineMessage(ctx context.Context, conversationID string,
 		}
 		return 0, false, fmt.Errorf("lock conversation: %w", err)
 	}
-	last, err := q.LastMessageSeq(ctx, conversationID)
+	// счётчик общий с заметками: иначе номер, занятый заметкой, повторится
+	last, err := q.LastStreamSeq(ctx, conversationID)
 	if err != nil {
 		return 0, false, fmt.Errorf("read last message sequence: %w", err)
 	}

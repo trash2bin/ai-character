@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -188,4 +189,38 @@ func (recorder) Def() core.ToolDef {
 
 func (recorder) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(`{"ok":true}`), nil
+}
+
+// объявление тула строится из типа, а не из рукописной схемы
+func TestResultSchemaComesFromTheType(t *testing.T) {
+	type args struct {
+		Text  string `json:"text" jsonschema:"description=Что сказать"`
+		Level string `json:"level" jsonschema:"enum=low,enum=high"`
+		Count int    `json:"count" jsonschema:"minimum=1"`
+	}
+	spec, err := Result[args]("probe", "проверка", 1000, func(in args) error {
+		if in.Text == "" {
+			return errors.New("text is empty")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("result spec: %v", err)
+	}
+	for _, want := range []string{
+		`"additionalProperties":false`,
+		`"required":["text","level","count"]`,
+		`"enum":["low","high"]`,
+		`"minimum":1`,
+	} {
+		if !strings.Contains(string(spec.Schema), want) {
+			t.Fatalf("schema misses %s: %s", want, spec.Schema)
+		}
+	}
+	if err := spec.Validate(json.RawMessage(`{"text":"привет","level":"high","count":2}`)); err != nil {
+		t.Fatalf("valid arguments refused: %v", err)
+	}
+	if err := spec.Validate(json.RawMessage(`{"text":"","level":"high","count":2}`)); err == nil {
+		t.Fatal("empty text accepted")
+	}
 }

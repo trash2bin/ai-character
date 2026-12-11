@@ -11,6 +11,7 @@ import (
 type fakeWriter struct {
 	messages []Publication
 	seen     map[string]bool
+	marked   []string
 }
 
 func newFakeWriter() *fakeWriter {
@@ -24,6 +25,11 @@ func (f *fakeWriter) AppendMachineMessage(_ context.Context, _ string, publicati
 	f.seen[publication.SourceRef] = true
 	f.messages = append(f.messages, publication)
 	return int64(len(f.messages)), true, nil
+}
+
+func (f *fakeWriter) MarkPublished(_ context.Context, _ string, occurrence Occurrence) error {
+	f.marked = append(f.marked, occurrence.EventID)
+	return nil
 }
 
 func occurrence(id, slot, text string) Occurrence {
@@ -118,5 +124,27 @@ func TestCollapsedLineIsCutByLength(t *testing.T) {
 	}
 	if !strings.HasSuffix(line, "…") {
 		t.Fatalf("line is not marked as cut: %q", line)
+	}
+}
+
+// схлопнутые события закрываются строкой остатка, а не своими сообщениями
+func TestCollapsedEventsAreMarkedWithoutTheirOwnMessages(t *testing.T) {
+	writer := newFakeWriter()
+	publisher := &Publisher{Store: writer}
+	occurred := []Occurrence{
+		{EventID: "a", SlotAt: time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC), Text: "Плёнку сдали.", TellUser: true},
+		{EventID: "b", SlotAt: time.Date(2026, 3, 4, 11, 0, 0, 0, time.UTC), Text: "Кот захромал.", TellUser: true},
+		{EventID: "c", SlotAt: time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC), Text: "Смена кончилась.", TellUser: true},
+	}
+	published, collapsed := Split(occurred, 1)
+	written, err := publisher.Publish(context.Background(), "conv-1", published, collapsed)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if written != 2 || len(writer.messages) != 2 {
+		t.Fatalf("written %d, messages %d, want one event and one line", written, len(writer.messages))
+	}
+	if len(writer.marked) != 2 {
+		t.Fatalf("marked %v, want the two collapsed events", writer.marked)
 	}
 }

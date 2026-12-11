@@ -15,6 +15,7 @@ import (
 	"github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/compaction"
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 )
 
@@ -63,7 +64,8 @@ func (s *Store) CommitTurn(ctx context.Context, state core.SessionState, message
 }
 
 func (s *Store) appendMessages(ctx context.Context, q *sqlcdb.Queries, conversationID string, messages []core.Message) error {
-	seq, err := q.LastMessageSeq(ctx, conversationID)
+	// номер выдаётся общим счётчиком сообщений и заметок
+	seq, err := q.LastStreamSeq(ctx, conversationID)
 	if err != nil {
 		return fmt.Errorf("read last message sequence: %w", err)
 	}
@@ -124,8 +126,10 @@ func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor stri
 	}
 	// полная страница означает «есть ещё», кроме случая когда дошли до первой реплики
 	next := ""
-	if oldest := rows[len(rows)-1].Seq; len(rows) == limit && oldest > 1 {
-		next = strconv.FormatInt(oldest, 10)
+	if len(rows) > 0 {
+		if oldest := rows[len(rows)-1].Seq; len(rows) == limit && oldest > 1 {
+			next = strconv.FormatInt(oldest, 10)
+		}
 	}
 	return messages, next, nil
 }
@@ -145,7 +149,41 @@ func (s *Store) LoadState(ctx context.Context, sessionID string) (core.SessionSt
 	return state, nil
 }
 
+// LoadHistory отдаёт то, что увидит модель: активную сводку и несжатый хвост.
+// На возобновлении паузы и привязке к сессии история отдаётся целиком, иначе ядро
+// не найдёт висящий вызов и откажется продолжать.
 func (s *Store) LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error) {
+	active, err := s.SessionActive(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	if active {
+		return s.fullHistory(ctx, conversationID)
+	}
+	summary, hasSummary, err := s.ActiveSummary(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	from := int64(0)
+	var previous *compaction.Summary
+	if hasSummary {
+		previous = &summary
+		from = summary.CoversUntilSeq
+	}
+	uncovered, err := s.UncoveredMessages(ctx, conversationID, from)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]core.Message, 0, len(uncovered))
+	for _, stored := range uncovered {
+		messages = append(messages, stored.Message)
+	}
+	settings := s.compaction
+	tail := compaction.Tail(messages, settings.TailMessages, settings.TailBudgetTokens)
+	return compaction.Assemble(previous, tail), nil
+}
+
+func (s *Store) fullHistory(ctx context.Context, conversationID string) ([]core.Message, error) {
 	rows, err := s.q.LoadHistory(ctx, conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("load history: %w", err)
