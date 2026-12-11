@@ -52,7 +52,7 @@ docker run -d --name aichar-pg \
   -p 5439:5432 pgvector/pgvector:pg19
 ```
 
-Пул `pgx` поднимается на старте и пингует базу, `/readyz` проверяет то же самое в рантайме. Схема описана миграциями: `00001_kernel_schema.sql` даёт `users`, `conversations`, `sessions` (снимок состояния плюс зеркальные колонки), `messages`, `session_results`, `usage_attempts`, `tool_usage`, `plans` и расширение `vector`; `00002_character_profile.sql` — канон персонажа, друзей, словарь тем, версии и привязку версии к сессии.
+Пул `pgx` поднимается на старте и пингует базу, `/readyz` проверяет то же самое в рантайме. Схема описана миграциями: `00001_kernel_schema.sql` даёт `users`, `conversations`, `sessions` (снимок состояния плюс зеркальные колонки), `messages`, `session_results`, `usage_attempts`, `tool_usage`, `plans` и расширение `vector`; `00002_character_profile.sql` — канон персонажа, друзей, словарь тем, версии и привязку версии к сессии; `00003_character_life.sql` — арки, события жизни, журнал слотов, наступившие события и пометку источника у сообщения.
 
 ```bash
 make migrate-status     # applied 2 00002_character_profile.sql
@@ -92,6 +92,8 @@ make generate           # sqlc по migrations и queries
 
 ```bash
 make seed-character     # прочитать docs/seed/character.yaml и topics.yaml
+make seed-life          # прочитать docs/seed/life.yaml: арки и события
+make seed-all           # весь канон сразу
 ```
 
 Первая загрузка даёт версию 1. Если черновик изменился, появляется версия 2, а прежняя остаётся снимком: по ней объясняется, на каких данных строился старый ответ. Версия, по которой шла сессия, записывается в `session_profiles`. Правка профиля прошлые сообщения не переписывает.

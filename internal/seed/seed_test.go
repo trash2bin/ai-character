@@ -2,6 +2,7 @@
 package seed
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -24,5 +25,38 @@ func TestLoadCharacterFromDrafts(t *testing.T) {
 		if friend.Kind == "" {
 			t.Fatalf("friend %s has no kind", friend.Slug)
 		}
+	}
+}
+
+func TestLoadLifeFromDrafts(t *testing.T) {
+	snapshot, err := LoadLife(filepath.Join("..", "..", "docs", "seed", "life.yaml"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(snapshot.Arcs) == 0 || len(snapshot.Events) == 0 {
+		t.Fatalf("arcs = %d, events = %d", len(snapshot.Arcs), len(snapshot.Events))
+	}
+	arcs := map[string]bool{}
+	for _, arc := range snapshot.Arcs {
+		arcs[arc.ID] = true
+	}
+	for _, event := range snapshot.Events {
+		if event.ArcID != "" && !arcs[event.ArcID] {
+			t.Fatalf("event %s refers to unknown arc %s", event.ID, event.ArcID)
+		}
+		if event.ChancePerHour <= 0 {
+			t.Fatalf("event %s has no chance", event.ID)
+		}
+	}
+}
+
+func TestLoadLifeRejectsUnknownKind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "life.yaml")
+	body := "arcs: []\nevents:\n  - slug: a\n    type: weather\n    text: x\n    chance_per_hour: 0.1\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := LoadLife(path); err == nil {
+		t.Fatal("unknown kind accepted")
 	}
 }

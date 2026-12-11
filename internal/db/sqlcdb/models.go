@@ -105,12 +105,57 @@ type Conversation struct {
 	UpdatedAtMs   int64
 }
 
+type LifeArc struct {
+	ID        string
+	Title     string
+	Summary   string
+	Active    bool
+	UpdatedAt pgtype.Timestamptz
+}
+
+type LifeEvent struct {
+	ID            string
+	ArcID         pgtype.Text
+	Kind          string
+	Text          string
+	PlaceSlug     pgtype.Text
+	NewsTopic     pgtype.Text
+	FriendSlugs   []byte
+	MoodImpact    []byte
+	TellUser      bool
+	ChancePerHour float64
+	MinGapHours   int32
+	Active        bool
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type LifeOccurrence struct {
+	EventID        string
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+	Published      bool
+	CreatedAt      pgtype.Timestamptz
+}
+
+type LifeSlot struct {
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+	Seed           int64
+	Considered     []byte
+	Outcome        string
+	EventID        pgtype.Text
+	Reason         string
+	CreatedAt      pgtype.Timestamptz
+}
+
 type Message struct {
 	ConversationID string
 	Seq            int64
 	Role           string
 	Parts          []byte
 	CreatedAt      pgtype.Timestamptz
+	Source         string
+	SourceRef      pgtype.Text
 }
 
 type Plan struct {

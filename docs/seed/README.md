@@ -8,7 +8,7 @@
 |---|---|---|
 | `city.yaml` | city-profile | город (`slug`, `name`, `country`, `timezone`, `language`), районы, места (`slug`, `district`, `kind`, `name`), источники (`slug`, `level`, `kind`, `language`, `url`, `active`) |
 | `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `greeting`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения и пределы общения, друзья (`slug`, `name`, `kind`, `role`, `relation`, `warmth`, `met`) |
-| `life.yaml` | character-life | арки (`slug`, `title`, `summary`, `active`), события (`slug`, `arc`, `type`, `text`, `place`, `news_ref`, `friends`, `mood_impact`, `tell_user`, `chance_per_hour`, `min_gap_hours`, `active`) |
+| `life.yaml` | character-life | арки (`slug`, `title`, `summary`, `active`), события (`slug`, `arc`, `type`, `text`, `place`, `news_topic`, `friends`, `mood_impact`, `tell_user`, `chance_per_hour`, `min_gap_hours`, `active`) |
 | `topics.yaml` | adaptation | темы (`slug`, `label`, `synonyms`, `default_weight`) |
 
 Связи идут по `slug`: события ссылаются на места из `city.yaml` и на друзей из `character.yaml`, поэтому порядок загрузки такой: город, персонаж, жизнь. Загрузка идемпотентна, `slug` после первой загрузки не меняется.
@@ -25,7 +25,7 @@
 - Места: названия, адреса и привязку к районам сверить с картой. Переименование меняет `name`, `slug` остаётся.
 - Тайминги: пара `chance_per_hour` и `min_gap_hours` даёт разное число публикаций в сутки, смотреть по журналу слотов и лимиту публикаций за догон.
 - Шкала настроения: спека говорит «допустимый диапазон», но не называет его. Здесь взято 0..1, базовая линия 0.57 / 0.44 / 0.26, дельты не больше 0.15.
-- `news_ref` пустой у всех событий: новость появляется в рантайме, в сиде её ещё нет, ссылка ставится из админки.
+- `news_topic` пустой у всех событий: новость появляется в рантайме, в сиде её ещё нет, ссылка ставится из админки.
 
 ## Что важно в character.yaml
 

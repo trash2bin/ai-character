@@ -65,9 +65,15 @@ migrate-down: ## откатить миграции
 migrate-status: ## состояние миграций
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate status
 
-.PHONY: seed-character
+.PHONY: seed-character seed-life seed-all
 seed-character: ## загрузить канон персонажа из docs/seed
-	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what character
+
+seed-life: ## загрузить арки и события жизни из docs/seed
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what life
+
+seed-all: ## загрузить весь канон из docs/seed
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what all
 
 .PHONY: cover
 cover: ## покрытие в cover.out
