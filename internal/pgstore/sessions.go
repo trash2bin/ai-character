@@ -14,6 +14,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/store"
 
+	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 )
 
@@ -92,7 +93,7 @@ func (s *Store) appendMessages(ctx context.Context, q *sqlcdb.Queries, conversat
 
 // отдаёт страницу истории от старых к новым и курсор на предыдущую.
 // Курсор это seq самой старой реплики страницы; пустая строка значит «дальше ничего нет».
-func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]core.Message, string, error) {
+func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]chat.StoredMessage, string, error) {
 	beforeSeq := int64(0)
 	if cursor != "" {
 		parsed, err := strconv.ParseInt(cursor, 10, 64)
@@ -109,13 +110,16 @@ func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor stri
 	if err != nil {
 		return nil, "", fmt.Errorf("load messages page: %w", err)
 	}
-	messages := make([]core.Message, 0, len(rows))
+	messages := make([]chat.StoredMessage, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
 		var parts []core.Part
 		if err := json.Unmarshal(rows[i].Parts, &parts); err != nil {
 			return nil, "", fmt.Errorf("decode message parts: %w", err)
 		}
-		messages = append(messages, core.Message{Role: core.Role(rows[i].Role), Parts: parts})
+		messages = append(messages, chat.StoredMessage{
+			Seq:     rows[i].Seq,
+			Message: core.Message{Role: core.Role(rows[i].Role), Parts: parts},
+		})
 	}
 	// полная страница означает «есть ещё», кроме случая когда дошли до первой реплики
 	next := ""

@@ -12,6 +12,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/store"
 
+	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/dbtest"
 )
 
@@ -230,8 +231,14 @@ func TestLoadHistoryPageWalksBackwardsWithoutGaps(t *testing.T) {
 	if len(first) != 2 || next == "" {
 		t.Fatalf("first page = %d messages, next %q", len(first), next)
 	}
-	if text := first[len(first)-1].Parts[0].Text; text != "реплика 5" {
+	if text := first[len(first)-1].Message.Parts[0].Text; text != "реплика 5" {
 		t.Fatalf("last message of the newest page = %q", text)
+	}
+	// номера идут подряд: по ним клиент склеивает страницы без догадок
+	for i := 1; i < len(first); i++ {
+		if first[i].Seq != first[i-1].Seq+1 {
+			t.Fatalf("page is not contiguous: %d then %d", first[i-1].Seq, first[i].Seq)
+		}
 	}
 
 	second, next2, err := storage.LoadHistoryPage(ctx, conversation.ID, next, 2)
@@ -272,9 +279,9 @@ func TestLoadHistoryPageWalksBackwardsWithoutGaps(t *testing.T) {
 	}
 
 	seen := map[string]bool{}
-	for _, page := range [][]core.Message{first, second, third} {
-		for _, message := range page {
-			text := message.Parts[0].Text
+	for _, page := range [][]chat.StoredMessage{first, second, third} {
+		for _, stored := range page {
+			text := stored.Message.Parts[0].Text
 			if seen[text] {
 				t.Fatalf("duplicate %q across pages", text)
 			}

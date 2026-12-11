@@ -62,14 +62,21 @@ type Store interface {
 	CreateConversation(ctx context.Context, conversation core.Conversation) error
 	LoadConversation(ctx context.Context, conversationID string) (core.Conversation, error)
 	LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error)
-	LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]core.Message, string, error)
+	LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]StoredMessage, string, error)
 	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
 }
 
 // реплика истории в том виде, в каком её видит клиент.
 type Message struct {
+	Seq  int64  `json:"seq"`
 	Role string `json:"role"`
 	Text string `json:"text"`
+}
+
+// реплика из хранилища вместе с её номером.
+type StoredMessage struct {
+	Seq     int64
+	Message core.Message
 }
 
 // страница истории: реплики от старых к новым и курсор на предыдущую.
@@ -171,15 +178,19 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 		return Page{}, fmt.Errorf("load history page: %w", err)
 	}
 	page := Page{ConversationID: conversationID, Messages: make([]Message, 0, len(messages)), NextCursor: next}
-	for _, message := range messages {
+	for _, stored := range messages {
 		var text strings.Builder
-		for _, part := range message.Parts {
+		for _, part := range stored.Message.Parts {
 			text.WriteString(part.Text)
 		}
 		if text.Len() == 0 {
 			continue
 		}
-		page.Messages = append(page.Messages, Message{Role: string(message.Role), Text: text.String()})
+		page.Messages = append(page.Messages, Message{
+			Seq:  stored.Seq,
+			Role: string(stored.Message.Role),
+			Text: text.String(),
+		})
 	}
 	return page, nil
 }

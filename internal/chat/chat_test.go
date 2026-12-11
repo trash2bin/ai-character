@@ -63,8 +63,12 @@ func (f *fakeStore) LoadConversation(_ context.Context, conversationID string) (
 	return core.Conversation{ID: conversationID, UserID: f.owner}, nil
 }
 
-func (f *fakeStore) LoadHistoryPage(_ context.Context, _ string, _ string, _ int) ([]core.Message, string, error) {
-	return f.history, "", nil
+func (f *fakeStore) LoadHistoryPage(_ context.Context, _ string, _ string, _ int) ([]StoredMessage, string, error) {
+	stored := make([]StoredMessage, 0, len(f.history))
+	for index, message := range f.history {
+		stored = append(stored, StoredMessage{Seq: int64(index + 1), Message: message})
+	}
+	return stored, "", nil
 }
 
 func (f *fakeStore) LatestSession(_ context.Context, _ string) (core.SessionState, error) {
