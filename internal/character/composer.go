@@ -4,6 +4,7 @@ package character
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -35,12 +36,21 @@ type MoodReader interface {
 	MoodLine(ctx context.Context, characterID string) (MoodLine, error)
 }
 
+// отдаёт новости, отобранные для диалога, и запоминает их след в этом диалоге.
+type NewsReader interface {
+	NewsLines(ctx context.Context, conversationID string) ([]string, error)
+}
+
 type Composer struct {
 	Reader Reader
 	// Writer необязателен: без него правки канона из приёмки недоступны.
 	Writer Writer
 	// Mood необязателен: без него в контексте нет строки настроения.
-	Mood  MoodReader
+	Mood MoodReader
+	// News необязателен: без него в контексте нет блока новостей.
+	News NewsReader
+	// Log необязателен: без него причины пропущенных блоков не видны
+	Log   *slog.Logger
 	ID    string
 	Limit int
 }
@@ -71,7 +81,7 @@ func (c *Composer) SetGreeting(ctx context.Context, greeting string) (int, error
 }
 
 // собирает промпт и сообщает версию канона, по которой он собран.
-func (c *Composer) Prompt(ctx context.Context) (string, int, error) {
+func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, int, error) {
 	snapshot, version, err := c.load(ctx)
 	if err != nil {
 		return "", 0, err
@@ -85,6 +95,14 @@ func (c *Composer) Prompt(ctx context.Context) (string, int, error) {
 		// без строки настроения разговор продолжается: блок необязателен, как и остальные
 		if line, err := c.Mood.MoodLine(ctx, c.ID); err == nil {
 			context.Mood = line
+		}
+	}
+	if c.News != nil && conversationID != "" {
+		// новости не блокируют ответ: без них блок просто отсутствует
+		if lines, err := c.News.NewsLines(ctx, conversationID); err == nil {
+			context.News = lines
+		} else if c.Log != nil {
+			c.Log.Warn("news are not in the context", "conversation", conversationID, "error", err)
 		}
 	}
 	text, err := Build(context, c.Limit)

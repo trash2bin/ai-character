@@ -205,3 +205,57 @@ func TestMoodLineHasNoNumbers(t *testing.T) {
 		t.Fatalf("mood line = %q", line)
 	}
 }
+
+// снапшот блока: одна новость это одна строка из заголовка, описания, источника и ссылки
+func TestNewsBlockSnapshot(t *testing.T) {
+	context := fullContext()
+	context.News = []string{"На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	start := strings.Index(prompt, "Новости города:")
+	if start < 0 {
+		t.Fatal("news block is missing")
+	}
+	block := prompt[start:]
+	if end := strings.Index(block, "\n\n"); end >= 0 {
+		block = block[:end]
+	}
+	want := "Новости города:\n- На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"
+	if block != want {
+		t.Fatalf("block = %q, want %q", block, want)
+	}
+}
+
+// новость в контексте это заголовок, краткое описание, источник и ссылка: полный текст не вставляется
+func TestNewsBlockKeepsLinksNotArticles(t *testing.T) {
+	context := fullContext()
+	context.News = []string{"На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(prompt, "https://example.ru/a") || !strings.Contains(prompt, "Фонтанка") {
+		t.Fatal("news block lost the source or the link")
+	}
+	if strings.Contains(prompt, "<p>") || strings.Contains(prompt, "<div") {
+		t.Fatal("markup from the feed reached the prompt")
+	}
+}
+
+// без новостей блока нет, а промпт остаётся валидным
+func TestEmptyNewsLeaveNoBlock(t *testing.T) {
+	context := fullContext()
+	context.News = nil
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if strings.Contains(prompt, "Новости города") {
+		t.Fatal("empty news left an empty block")
+	}
+	if strings.Contains(prompt, "\n\n\n") {
+		t.Fatal("empty block left a hole in the prompt")
+	}
+}

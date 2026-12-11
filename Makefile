@@ -65,9 +65,12 @@ migrate-down: ## откатить миграции
 migrate-status: ## состояние миграций
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate status
 
-.PHONY: seed-character seed-life seed-all
+.PHONY: seed-character seed-city seed-life seed-all
 seed-character: ## загрузить канон персонажа из docs/seed
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what character
+
+seed-city: ## загрузить город, места и источники новостей из docs/seed
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what city
 
 seed-life: ## загрузить арки и события жизни из docs/seed
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed -what life

@@ -9,6 +9,7 @@ import {
   type LifeCatalog,
   type LifeEvent,
   type LifeEventInput,
+  type LifeImpact,
 } from '../../lib/api';
 
 const KINDS: Array<[string, string]> = [
@@ -20,6 +21,13 @@ const KINDS: Array<[string, string]> = [
 ];
 
 const KIND_NAMES = new Map(KINDS);
+
+// влияние события на настроение: дельты по осям, а не значения
+const IMPACT_AXES: Array<{ key: keyof LifeImpact; label: string }> = [
+  { key: 'valence', label: 'тон' },
+  { key: 'energy', label: 'силы' },
+  { key: 'tension', label: 'напряжение' },
+];
 
 const EMPTY: LifeEventInput = {
   arc: '',
@@ -73,7 +81,7 @@ export function LifeEditor() {
   const toggleArc = async (arc: LifeArc) => {
     setBusy(true);
     try {
-      await saveLifeArc(arc.ID, { title: arc.Title, summary: arc.Summary, active: !arc.Active });
+      await saveLifeArc(arc.id, { title: arc.title, summary: arc.summary, active: !arc.active });
       await load();
     } catch {
       setStatus('Не получилось');
@@ -85,19 +93,19 @@ export function LifeEditor() {
   const startNew = () => setDraft({ slug: '', input: { ...EMPTY } });
   const startEdit = (event: LifeEvent) =>
     setDraft({
-      slug: event.ID,
+      slug: event.id,
       input: {
-        arc: event.ArcID,
-        kind: event.Kind,
-        text: event.Text,
-        place: event.PlaceSlug,
-        news_topic: event.NewsTopic,
-        friends: event.Friends ?? [],
-        mood_impact: event.Impact,
-        tell_user: event.TellUser,
-        chance_per_hour: event.ChancePerHour,
-        min_gap_hours: event.MinGapHours,
-        active: event.Active,
+        arc: event.arc,
+        kind: event.kind,
+        text: event.text,
+        place: event.place,
+        news_topic: event.news_topic,
+        friends: event.friends,
+        mood_impact: event.mood_impact,
+        tell_user: event.tell_user,
+        chance_per_hour: event.chance_per_hour,
+        min_gap_hours: event.min_gap_hours,
+        active: event.active,
       },
     });
 
@@ -122,16 +130,17 @@ export function LifeEditor() {
         <div className="mt-3 flex flex-wrap gap-2">
           {catalog.arcs.map((arc) => (
             <button
-              key={arc.ID}
+              key={arc.id}
               type="button"
               onClick={() => void toggleArc(arc)}
               disabled={busy}
-              title={arc.Summary}
+              aria-pressed={arc.active}
+              title={arc.summary}
               className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
-                arc.Active ? 'border-accent text-text' : 'border-line text-muted line-through'
+                arc.active ? 'border-accent text-text' : 'border-line text-muted line-through'
               }`}
             >
-              {arc.Title}
+              {arc.title}
             </button>
           ))}
         </div>
@@ -166,8 +175,8 @@ export function LifeEditor() {
             >
               <option value="">без арки</option>
               {(catalog?.arcs ?? []).map((arc) => (
-                <option key={arc.ID} value={arc.ID}>
-                  {arc.Title}
+                <option key={arc.id} value={arc.id}>
+                  {arc.title}
                 </option>
               ))}
             </select>
@@ -184,7 +193,33 @@ export function LifeEditor() {
               value={draft.input.place}
               onChange={(event) => setDraft({ ...draft, input: { ...draft.input, place: event.target.value } })}
               placeholder="место"
+              aria-label="место"
               className="w-28 rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px]"
+            />
+            <input
+              value={draft.input.news_topic}
+              onChange={(event) => setDraft({ ...draft, input: { ...draft.input, news_topic: event.target.value } })}
+              placeholder="тема новости"
+              aria-label="тема новости"
+              className="w-32 rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px]"
+            />
+            <input
+              value={draft.input.friends.join(', ')}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  input: {
+                    ...draft.input,
+                    friends: event.target.value
+                      .split(',')
+                      .map((name) => name.trim())
+                      .filter((name) => name !== ''),
+                  },
+                })
+              }
+              placeholder="друзья через запятую"
+              aria-label="друзья через запятую"
+              className="w-44 rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px]"
             />
             <input
               value={draft.input.chance_per_hour}
@@ -225,6 +260,33 @@ export function LifeEditor() {
               включено
             </label>
           </div>
+          <div className="flex flex-col gap-1.5">
+            {IMPACT_AXES.map((axis) => (
+              <label key={axis.key} className="flex items-center gap-2 text-[12px] text-muted">
+                <span className="w-24 shrink-0">{axis.label}</span>
+                <input
+                  type="range"
+                  min="-1"
+                  max="1"
+                  step="0.05"
+                  value={draft.input.mood_impact[axis.key]}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      input: {
+                        ...draft.input,
+                        mood_impact: { ...draft.input.mood_impact, [axis.key]: Number(event.target.value) },
+                      },
+                    })
+                  }
+                  className="min-w-0 flex-1 accent-accent"
+                />
+                <span className="w-10 shrink-0 text-right tabular-nums">
+                  {draft.input.mood_impact[axis.key].toFixed(2)}
+                </span>
+              </label>
+            ))}
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setDraft(null)} className="px-2 py-1 text-[12px] text-muted">
               Отмена
@@ -243,18 +305,19 @@ export function LifeEditor() {
 
       <ul className="mt-3 flex flex-col gap-1">
         {(catalog?.events ?? []).map((event) => (
-          <li key={event.ID}>
+          <li key={event.id}>
             <button
               type="button"
               onClick={() => startEdit(event)}
               className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface"
             >
-              <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${event.Active ? 'bg-accent' : 'bg-line'}`} />
+              <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${event.active ? 'bg-accent' : 'bg-line'}`} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[12px]">{event.Text}</span>
+                <span className="block truncate text-[12px]">{event.text}</span>
                 <span className="block text-[11px] text-muted">
-                  {KIND_NAMES.get(event.Kind) ?? event.Kind} · {event.ChancePerHour.toFixed(2)}/час · пауза{' '}
-                  {event.MinGapHours} ч
+                  {KIND_NAMES.get(event.kind) ?? event.kind} · {event.chance_per_hour.toFixed(2)}/час · пауза{' '}
+                  {event.min_gap_hours} ч
+                  {event.tell_user ? '' : ' · про себя'}
                 </span>
               </span>
             </button>

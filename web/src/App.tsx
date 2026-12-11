@@ -109,7 +109,7 @@ export function App() {
 
       {wide ? (
         <aside className="w-[20.5rem] shrink-0 border-l border-line bg-surface">
-          <Panel admin={admin} onResetConversation={chat.reset} />
+          <Panel admin={admin} conversationId={chat.conversationId} onResetConversation={chat.reset} />
         </aside>
       ) : (
         panelOpen && (
@@ -121,7 +121,12 @@ export function App() {
               onClick={() => setPanelOpen(false)}
             />
             <aside className="fixed inset-y-0 right-0 z-20 w-[min(20rem,88vw)] border-l border-line bg-surface">
-              <Panel admin={admin} onClose={() => setPanelOpen(false)} onResetConversation={chat.reset} />
+              <Panel
+                admin={admin}
+                conversationId={chat.conversationId}
+                onClose={() => setPanelOpen(false)}
+                onResetConversation={chat.reset}
+              />
             </aside>
           </>
         )

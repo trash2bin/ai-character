@@ -9,7 +9,7 @@ values ($1, $2, $3, $4);
 select role, parts from messages where conversation_id = $1 order by seq;
 
 -- name: LoadMessagesPage :many
-select seq, role, parts from messages
+select seq, role, parts, source from messages
 where conversation_id = $1 and ($2::bigint = 0 or seq < $2)
 order by seq desc
 limit $3;

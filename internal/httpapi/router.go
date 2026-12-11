@@ -30,6 +30,8 @@ type Deps struct {
 	Life LifeAdmin
 	// Mood необязателен: без него маршрутов настроения нет.
 	Mood Mood
+	// News необязателен: без него новости не читаются и не собираются.
+	News News
 	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
 	Admin bool
 	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
@@ -65,6 +67,9 @@ func Routes(d Deps) http.Handler {
 	if d.Mood != nil {
 		api.mux.Handle("GET /api/mood", d.moodView())
 		api.mux.Handle("POST /api/mood/reset", d.resetMood())
+	}
+	if d.News != nil {
+		api.mux.Handle("GET /api/news", d.conversationNews())
 	}
 	if d.Admin {
 		d.adminRoutes(api.mux)

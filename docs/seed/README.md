@@ -6,7 +6,7 @@
 
 | файл | capability | таблицы и поля |
 |---|---|---|
-| `city.yaml` | city-profile | город (`slug`, `name`, `country`, `timezone`, `language`), районы, места (`slug`, `district`, `kind`, `name`), источники (`slug`, `level`, `kind`, `language`, `url`, `active`) |
+| `city.yaml` | city-profile, citynews | город (`slug`, `name`, `country`, `timezone`, `language`), районы, места (`slug`, `district`, `kind`, `name`), источники (`slug`, `name`, `level`, `kind`, `language`, `url`, `active`) |
 | `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `greeting`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения и пределы общения, друзья (`slug`, `name`, `kind`, `role`, `relation`, `warmth`, `met`) |
 | `life.yaml` | character-life | арки (`slug`, `title`, `summary`, `active`), события (`slug`, `arc`, `type`, `text`, `place`, `news_topic`, `friends`, `mood_impact`, `tell_user`, `chance_per_hour`, `min_gap_hours`, `active`) |
 | `topics.yaml` | adaptation | темы (`slug`, `label`, `synonyms`, `default_weight`) |
@@ -21,6 +21,7 @@
 
 ## Что проверить на стенде
 
+- Источники новостей: `name` это подпись для человека в контексте и в панели, `slug` остаётся идентификатором. Сам город грузится как место с `kind: city`, чтобы местные новости узнавались по названию.
 - RSS: доступность и формат каждого `url`, поддержку `ETag` и `Last-Modified`, кодировку. У `bumaga` соединение не устанавливалось (помечено в файле), `afisha-avrora` это ручной ввод.
 - Места: названия, адреса и привязку к районам сверить с картой. Переименование меняет `name`, `slug` остаётся.
 - Тайминги: пара `chance_per_hour` и `min_gap_hours` даёт разное число публикаций в сутки, смотреть по журналу слотов и лимиту публикаций за догон.

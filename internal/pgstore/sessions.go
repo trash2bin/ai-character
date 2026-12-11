@@ -119,6 +119,7 @@ func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor stri
 		messages = append(messages, chat.StoredMessage{
 			Seq:     rows[i].Seq,
 			Message: core.Message{Role: core.Role(rows[i].Role), Parts: parts},
+			Source:  rows[i].Source,
 		})
 	}
 	// полная страница означает «есть ещё», кроме случая когда дошли до первой реплики

@@ -84,6 +84,7 @@ func run() error {
 		Conversations: built.Store,
 		Life:          &life.Admin{Store: built.Store},
 		Mood:          built.Mood,
+		News:          built.News,
 		Admin:         cfg.Admin,
 		Static:        assets,
 		InFlight:      inFlight,

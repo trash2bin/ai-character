@@ -18,13 +18,13 @@ function when(at: string): string {
 
 function movement(change: MoodChange): string {
   const parts: string[] = [];
-  const axes: Array<[keyof MoodChange['Delta'], string]> = [
+  const axes: Array<[keyof MoodChange['delta'], string]> = [
     ['valence', 'валентность'],
     ['energy', 'энергия'],
     ['tension', 'напряжение'],
   ];
   for (const [axis, name] of axes) {
-    const value = change.Delta[axis];
+    const value = change.delta[axis];
     if (Math.abs(value) < 0.001) continue;
     parts.push(`${name} ${value > 0 ? '+' : ''}${value.toFixed(2)}`);
   }
@@ -71,7 +71,7 @@ export function MoodCard() {
     );
   }
 
-  const changes = view.changes ?? [];
+  const changes = view.changes;
   return (
     <div className="rounded-[13px] border border-line bg-surface-2 p-4">
       <div className="flex items-baseline justify-between gap-2">
@@ -94,15 +94,15 @@ export function MoodCard() {
       ) : (
         <ul className="mt-3 space-y-2">
           {changes.map((change, index) => (
-            <li key={`${change.At}-${index}`} className="text-[12px] leading-snug">
-              <span className="text-text">{change.Reason}</span>
+            <li key={`${change.at}-${index}`} className="text-[12px] leading-snug">
+              <span className="text-text">{change.reason}</span>
               <span className="text-muted">
                 {' '}
-                · {SOURCE_NAMES[change.Source] ?? change.Source}
-                {movement(change) ? ` · ${movement(change)}` : ''} · {when(change.At)}
+                · {SOURCE_NAMES[change.source] ?? change.source}
+                {movement(change) ? ` · ${movement(change)}` : ''} · {when(change.at)}
               </span>
-              {change.SourceRef && (
-                <span className="block text-[11px] text-muted">событие {change.SourceRef.split('@')[0].replace('life:', '')}</span>
+              {change.source_ref && (
+                <span className="block text-[11px] text-muted">событие {change.source_ref.split('@')[0].replace('life:', '')}</span>
               )}
             </li>
           ))}

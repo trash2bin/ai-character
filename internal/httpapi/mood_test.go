@@ -61,9 +61,14 @@ func TestMoodViewCarriesTheEventReference(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
+	// ключи snake_case: клиент не переводит имена полей
 	var body struct {
-		Label   string        `json:"label"`
-		Changes []mood.Change `json:"changes"`
+		Label   string `json:"label"`
+		Changes []struct {
+			Source    string `json:"source"`
+			Reason    string `json:"reason"`
+			SourceRef string `json:"source_ref"`
+		} `json:"changes"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -72,7 +77,7 @@ func TestMoodViewCarriesTheEventReference(t *testing.T) {
 		t.Fatalf("body = %+v", body)
 	}
 	// текст события приходит причиной: человек видит, что именно случилось
-	if body.Changes[0].Reason != "в подвале нашли плёнку" {
+	if body.Changes[0].Reason != "в подвале нашли плёнку" || body.Changes[0].Source != "event" {
 		t.Fatalf("body = %+v", body)
 	}
 }

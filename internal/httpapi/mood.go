@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/trash2bin/ai-character/internal/mood"
 )
@@ -28,7 +29,7 @@ func (d Deps) moodView() http.HandlerFunc {
 			WriteError(w, r, d.Log, moodError(err))
 			return
 		}
-		WriteJSON(w, http.StatusOK, view)
+		WriteJSON(w, http.StatusOK, moodViewAnswerOf(view))
 	}
 }
 
@@ -75,6 +76,43 @@ type moodDeltaRequest struct {
 	Valence float64 `json:"valence"`
 	Energy  float64 `json:"energy"`
 	Tension float64 `json:"tension"`
+}
+
+// ответ повторяет snake_case запросов и держит журнал в том же виде
+type moodViewAnswer struct {
+	Label   string             `json:"label"`
+	Axes    mood.Axes          `json:"axes"`
+	Changes []moodChangeAnswer `json:"changes"`
+}
+
+type moodChangeAnswer struct {
+	Source    string     `json:"source"`
+	Reason    string     `json:"reason"`
+	SourceRef string     `json:"source_ref,omitempty"`
+	Delta     mood.Delta `json:"delta"`
+	Before    mood.Axes  `json:"before"`
+	After     mood.Axes  `json:"after"`
+	At        time.Time  `json:"at"`
+}
+
+func moodViewAnswerOf(view mood.View) moodViewAnswer {
+	answer := moodViewAnswer{
+		Label:   view.Label,
+		Axes:    view.Axes,
+		Changes: make([]moodChangeAnswer, 0, len(view.Changes)),
+	}
+	for _, change := range view.Changes {
+		answer.Changes = append(answer.Changes, moodChangeAnswer{
+			Source:    string(change.Source),
+			Reason:    change.Reason,
+			SourceRef: change.SourceRef,
+			Delta:     change.Delta,
+			Before:    change.Before,
+			After:     change.After,
+			At:        change.At,
+		})
+	}
+	return answer
 }
 
 func moodAnswer(state mood.State) map[string]any {

@@ -109,11 +109,27 @@ type CharacterVersion struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type CityPlace struct {
+	ID        string
+	Name      string
+	Kind      string
+	District  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type Conversation struct {
 	ID            string
 	UserID        string
 	CreatedAtUnix int64
 	UpdatedAtMs   int64
+}
+
+type ConversationNews struct {
+	ConversationID string
+	NewsID         int64
+	Reason         string
+	SelectedAt     pgtype.Timestamptz
 }
 
 type LifeArc struct {
@@ -185,6 +201,43 @@ type MoodChange struct {
 	AfterEnergy   float64
 	AfterTension  float64
 	CreatedAt     pgtype.Timestamptz
+}
+
+type NewsItem struct {
+	ID           int64
+	SourceID     string
+	Title        string
+	Summary      string
+	Url          string
+	CanonicalUrl string
+	Language     string
+	Level        string
+	PublishedAt  pgtype.Timestamptz
+	Places       []string
+	Topics       []string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type NewsSource struct {
+	ID        string
+	Name      string
+	Level     string
+	Kind      string
+	Language  string
+	Url       string
+	Active    bool
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type NewsSourceState struct {
+	SourceID      string
+	LastSuccessAt pgtype.Timestamptz
+	LastAttemptAt pgtype.Timestamptz
+	Etag          string
+	LastModified  string
+	LastError     string
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type Plan struct {

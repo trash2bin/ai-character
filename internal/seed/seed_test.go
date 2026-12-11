@@ -60,3 +60,35 @@ func TestLoadLifeRejectsUnknownKind(t *testing.T) {
 		t.Fatal("unknown kind accepted")
 	}
 }
+
+// город грузится первым: на его места ссылаются события и новости
+func TestCitySeedKeepsLevelsAndActivity(t *testing.T) {
+	places, sources, err := LoadCity("../../docs/seed/city.yaml")
+	if err != nil {
+		t.Fatalf("load city: %v", err)
+	}
+	if len(places) == 0 || len(sources) == 0 {
+		t.Fatalf("places = %d, sources = %d", len(places), len(sources))
+	}
+	// сам город тоже место: местные новости узнаются по его названию
+	if places[0].ID != "spb" || places[0].Kind != "city" {
+		t.Fatalf("first place = %+v", places[0])
+	}
+	levels := map[string]int{}
+	inactive := 0
+	for _, source := range sources {
+		levels[source.Level]++
+		if !source.Active {
+			inactive++
+		}
+		if source.Name == "" || source.URL == "" {
+			t.Fatalf("source = %+v", source)
+		}
+	}
+	if levels["city"] == 0 || levels["country"] == 0 {
+		t.Fatalf("levels = %v", levels)
+	}
+	if inactive == 0 {
+		t.Fatal("no inactive source in the draft, the flag cannot be checked")
+	}
+}

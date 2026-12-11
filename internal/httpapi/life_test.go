@@ -53,12 +53,24 @@ func TestLifeCatalogIsServed(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	var body life.Catalog
+	// ключи snake_case: клиент не переводит имена полей
+	var body struct {
+		Arcs   []struct{ ID, Title string } `json:"arcs"`
+		Events []struct {
+			ID       string  `json:"id"`
+			Arc      string  `json:"arc"`
+			TellUser bool    `json:"tell_user"`
+			Chance   float64 `json:"chance_per_hour"`
+		} `json:"events"`
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(body.Arcs) != 1 || len(body.Events) != 1 {
+	if len(body.Arcs) != 1 || len(body.Events) != 1 || body.Arcs[0].ID != "remont" {
 		t.Fatalf("catalog = %+v", body)
+	}
+	if body.Events[0].ID != "kresla" || body.Events[0].TellUser {
+		t.Fatalf("event = %+v", body.Events[0])
 	}
 }
 

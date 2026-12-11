@@ -20,7 +20,8 @@ export class ApiError extends Error {
 
 export type Role = 'user' | 'assistant' | 'tool' | 'system';
 
-export type Message = { seq: number; role: Role; text: string };
+// source отличает событие жизни от ответа персонажа
+export type Message = { seq: number; role: Role; text: string; source?: string };
 
 export type Page = { conversation_id: string; messages: Message[]; next_cursor?: string };
 
@@ -190,24 +191,24 @@ export function loadConfig(): Promise<ClientConfig> {
 
 export type LifeImpact = { valence: number; energy: number; tension: number };
 
-export type LifeArc = { ID: string; Title: string; Summary: string; Active: boolean };
+export type LifeArc = { id: string; title: string; summary: string; active: boolean };
 
 export type LifeEvent = {
-  ID: string;
-  ArcID: string;
-  Kind: string;
-  Text: string;
-  PlaceSlug: string;
-  NewsTopic: string;
-  Friends: string[] | null;
-  Impact: LifeImpact;
-  TellUser: boolean;
-  ChancePerHour: number;
-  MinGapHours: number;
-  Active: boolean;
+  id: string;
+  arc: string;
+  kind: string;
+  text: string;
+  place: string;
+  news_topic: string;
+  friends: string[];
+  mood_impact: LifeImpact;
+  tell_user: boolean;
+  chance_per_hour: number;
+  min_gap_hours: number;
+  active: boolean;
 };
 
-export type LifeCatalog = { arcs: LifeArc[] | null; events: LifeEvent[] | null };
+export type LifeCatalog = { arcs: LifeArc[]; events: LifeEvent[] };
 
 // журнал жизни целиком: админка показывает и выключенные записи
 export function loadLife(): Promise<LifeCatalog> {
@@ -242,19 +243,57 @@ export function saveLifeArc(slug: string, input: { title: string; summary: strin
   });
 }
 
+// новость, побывавшая в контексте диалога: заголовок, источник и ссылка
+export type NewsItem = {
+  title: string;
+  summary: string;
+  url: string;
+  source: string;
+  level: string;
+  published_at: string;
+};
+
+export type NewsSourceStatus = {
+  id: string;
+  name: string;
+  level: string;
+  active: boolean;
+  last_success_at?: string;
+  last_error?: string;
+};
+
+export type NewsStatus = { last_success_at?: string; sources: NewsSourceStatus[] };
+
+export function loadNews(conversationId: string): Promise<{ items: NewsItem[] }> {
+  return call<{ items: NewsItem[] }>(`/api/news?conversation_id=${encodeURIComponent(conversationId)}`);
+}
+
+export function adminNews(): Promise<NewsStatus> {
+  return call<NewsStatus>('/api/admin/news');
+}
+
+export function adminRefreshNews(): Promise<{
+  sources: number;
+  saved: number;
+  failed: { source: string; error: string }[];
+  status: NewsStatus;
+}> {
+  return call('/api/admin/news/refresh', { method: 'POST' });
+}
+
 export type MoodAxes = { valence: number; energy: number; tension: number };
 
 export type MoodChange = {
-  Source: string;
-  Reason: string;
-  SourceRef: string;
-  Delta: MoodAxes;
-  Before: MoodAxes;
-  After: MoodAxes;
-  At: string;
+  source: string;
+  reason: string;
+  source_ref?: string;
+  delta: MoodAxes;
+  before: MoodAxes;
+  after: MoodAxes;
+  at: string;
 };
 
-export type MoodView = { label: string; axes: MoodAxes; changes: MoodChange[] | null };
+export type MoodView = { label: string; axes: MoodAxes; changes: MoodChange[] };
 
 export function loadMood(): Promise<MoodView> {
   return call<MoodView>('/api/mood?limit=20');

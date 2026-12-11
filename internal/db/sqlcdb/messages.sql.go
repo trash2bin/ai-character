@@ -120,7 +120,7 @@ func (q *Queries) LoadHistory(ctx context.Context, conversationID string) ([]Loa
 }
 
 const loadMessagesPage = `-- name: LoadMessagesPage :many
-select seq, role, parts from messages
+select seq, role, parts, source from messages
 where conversation_id = $1 and ($2::bigint = 0 or seq < $2)
 order by seq desc
 limit $3
@@ -133,9 +133,10 @@ type LoadMessagesPageParams struct {
 }
 
 type LoadMessagesPageRow struct {
-	Seq   int64
-	Role  string
-	Parts []byte
+	Seq    int64
+	Role   string
+	Parts  []byte
+	Source string
 }
 
 func (q *Queries) LoadMessagesPage(ctx context.Context, arg LoadMessagesPageParams) ([]LoadMessagesPageRow, error) {
@@ -147,7 +148,12 @@ func (q *Queries) LoadMessagesPage(ctx context.Context, arg LoadMessagesPagePara
 	var items []LoadMessagesPageRow
 	for rows.Next() {
 		var i LoadMessagesPageRow
-		if err := rows.Scan(&i.Seq, &i.Role, &i.Parts); err != nil {
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Role,
+			&i.Parts,
+			&i.Source,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

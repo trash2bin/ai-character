@@ -23,7 +23,7 @@ func (d Deps) lifeCatalog() http.HandlerFunc {
 			WriteError(w, r, d.Log, lifeError(err))
 			return
 		}
-		WriteJSON(w, http.StatusOK, catalog)
+		WriteJSON(w, http.StatusOK, lifeAnswer(catalog))
 	}
 }
 
@@ -40,7 +40,7 @@ func (d Deps) saveLifeEvent() http.HandlerFunc {
 			WriteError(w, r, d.Log, lifeError(err))
 			return
 		}
-		WriteJSON(w, http.StatusOK, event)
+		WriteJSON(w, http.StatusOK, lifeEventAnswerOf(event))
 	}
 }
 
@@ -56,7 +56,7 @@ func (d Deps) saveLifeArc() http.HandlerFunc {
 			WriteError(w, r, d.Log, lifeError(err))
 			return
 		}
-		WriteJSON(w, http.StatusOK, arc)
+		WriteJSON(w, http.StatusOK, lifeArcAnswerOf(arc))
 	}
 }
 
@@ -98,6 +98,73 @@ func (r lifeEventRequest) event(slug string) life.Event {
 		ChancePerHour: r.ChancePerHour,
 		MinGapHours:   r.MinGapHours,
 		Active:        active,
+	}
+}
+
+// ответы повторяют snake_case запросов: клиент не переводит имена
+type lifeCatalogAnswer struct {
+	Arcs   []lifeArcAnswer   `json:"arcs"`
+	Events []lifeEventAnswer `json:"events"`
+}
+
+type lifeEventAnswer struct {
+	ID            string     `json:"id"`
+	Arc           string     `json:"arc"`
+	Kind          string     `json:"kind"`
+	Text          string     `json:"text"`
+	Place         string     `json:"place"`
+	NewsTopic     string     `json:"news_topic"`
+	Friends       []string   `json:"friends"`
+	MoodImpact    lifeImpact `json:"mood_impact"`
+	TellUser      bool       `json:"tell_user"`
+	ChancePerHour float64    `json:"chance_per_hour"`
+	MinGapHours   int        `json:"min_gap_hours"`
+	Active        bool       `json:"active"`
+}
+
+type lifeArcAnswer struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
+	Active  bool   `json:"active"`
+}
+
+func lifeAnswer(catalog life.Catalog) lifeCatalogAnswer {
+	answer := lifeCatalogAnswer{
+		Arcs:   make([]lifeArcAnswer, 0, len(catalog.Arcs)),
+		Events: make([]lifeEventAnswer, 0, len(catalog.Events)),
+	}
+	for _, arc := range catalog.Arcs {
+		answer.Arcs = append(answer.Arcs, lifeArcAnswerOf(arc))
+	}
+	for _, event := range catalog.Events {
+		answer.Events = append(answer.Events, lifeEventAnswerOf(event))
+	}
+	return answer
+}
+
+func lifeArcAnswerOf(arc life.Arc) lifeArcAnswer {
+	return lifeArcAnswer(arc)
+}
+
+func lifeEventAnswerOf(event life.Event) lifeEventAnswer {
+	friends := event.Friends
+	if friends == nil {
+		friends = []string{}
+	}
+	return lifeEventAnswer{
+		ID:            event.ID,
+		Arc:           event.ArcID,
+		Kind:          string(event.Kind),
+		Text:          event.Text,
+		Place:         event.PlaceSlug,
+		NewsTopic:     event.NewsTopic,
+		Friends:       friends,
+		MoodImpact:    lifeImpact{Valence: event.Impact.Valence, Energy: event.Impact.Energy, Tension: event.Impact.Tension},
+		TellUser:      event.TellUser,
+		ChancePerHour: event.ChancePerHour,
+		MinGapHours:   event.MinGapHours,
+		Active:        event.Active,
 	}
 }
 

@@ -73,9 +73,14 @@ type Life interface {
 	BeforeTurn(ctx context.Context, conversationID string)
 }
 
+// новости города: обновление по устареванию перед ходом.
+type NewsRefresher interface {
+	MaybeRefresh(ctx context.Context)
+}
+
 // системный промпт хода и первая реплика из канона.
 type Prompts interface {
-	Prompt(ctx context.Context) (string, int, error)
+	Prompt(ctx context.Context, conversationID string) (string, int, error)
 	Opening(ctx context.Context) (string, error)
 }
 
@@ -84,12 +89,15 @@ type Message struct {
 	Seq  int64  `json:"seq"`
 	Role string `json:"role"`
 	Text string `json:"text"`
+	// source отделяет события жизни от ответов персонажа
+	Source string `json:"source,omitempty"`
 }
 
-// реплика из хранилища вместе с её номером.
+// реплика из хранилища вместе с её номером и происхождением.
 type StoredMessage struct {
 	Seq     int64
 	Message core.Message
+	Source  string
 }
 
 // страница истории: реплики от старых к новым и курсор на предыдущую.
@@ -116,6 +124,7 @@ type Service struct {
 	// Prompts необязателен: без канона ход идёт без системного промпта.
 	Prompts     Prompts
 	Life        Life
+	News        NewsRefresher
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
@@ -151,7 +160,11 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	if s.Life != nil && !s.active(conversationID) {
 		s.Life.BeforeTurn(ctx, conversationID)
 	}
-	prompt, version, err := s.prompt(ctx)
+	// устаревшие новости обновляются в фоне: ответ не ждёт внешние ленты
+	if s.News != nil {
+		s.News.MaybeRefresh(ctx)
+	}
+	prompt, version, err := s.prompt(ctx, conversationID)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -217,9 +230,10 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 			continue
 		}
 		page.Messages = append(page.Messages, Message{
-			Seq:  stored.Seq,
-			Role: string(stored.Message.Role),
-			Text: text,
+			Seq:    stored.Seq,
+			Role:   string(stored.Message.Role),
+			Text:   text,
+			Source: stored.Source,
 		})
 	}
 	return page, nil
@@ -271,11 +285,11 @@ func (s *Service) Opening(ctx context.Context, userID, conversationID string) (M
 	return Message{Seq: stored.Seq, Role: string(stored.Message.Role), Text: textOf(stored.Message)}, nil
 }
 
-func (s *Service) prompt(ctx context.Context) (string, int, error) {
+func (s *Service) prompt(ctx context.Context, conversationID string) (string, int, error) {
 	if s.Prompts == nil {
 		return "", 0, nil
 	}
-	text, version, err := s.Prompts.Prompt(ctx)
+	text, version, err := s.Prompts.Prompt(ctx, conversationID)
 	if err != nil {
 		return "", 0, fmt.Errorf("build prompt: %w", err)
 	}

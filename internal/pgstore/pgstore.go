@@ -35,6 +35,8 @@ type Store struct {
 	budget    core.Budget
 	jobBudget core.Budget
 	mood      mood.Settings
+	// канон принадлежит одному персонажу: темы нужны словарю отбора новостей
+	characterID string
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, budget, jobBudget core.Budget) *Store {
@@ -46,3 +48,6 @@ func New(pool *pgxpool.Pool, log *slog.Logger, budget, jobBudget core.Budget) *S
 
 // передаёт объявленные пределы настроения: без них затухание и кламп не работают.
 func (s *Store) SetMoodSettings(settings mood.Settings) { s.mood = settings }
+
+// привязывает хранилище к персонажу приложения: новости отбираются по его темам.
+func (s *Store) SetCharacter(characterID string) { s.characterID = characterID }

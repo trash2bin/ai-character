@@ -53,6 +53,22 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Life.Timezone != "Europe/Moscow" || cfg.Life.MaxPublications != 3 {
 		t.Fatalf("life = %+v", cfg.Life)
 	}
+	if cfg.News.TTL != 30*time.Minute || cfg.News.Limit != 5 || cfg.News.Window != 72*time.Hour {
+		t.Fatalf("news = %+v", cfg.News)
+	}
+}
+
+func TestNewsSettingsAreValidated(t *testing.T) {
+	env := valid()
+	env["NEWS_LIMIT"] = "0"
+	if _, err := Load(lookupFrom(env)); err == nil {
+		t.Fatal("zero news limit passed validation")
+	}
+	env["NEWS_LIMIT"] = "5"
+	env["NEWS_TTL"] = "0s"
+	if _, err := Load(lookupFrom(env)); err == nil {
+		t.Fatal("zero news ttl passed validation")
+	}
 }
 
 func TestAdminModeComesFromFlag(t *testing.T) {

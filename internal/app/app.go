@@ -21,6 +21,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/life"
 	"github.com/trash2bin/ai-character/internal/llmclient"
 	"github.com/trash2bin/ai-character/internal/mood"
+	"github.com/trash2bin/ai-character/internal/news"
 	"github.com/trash2bin/ai-character/internal/pgstore"
 	"github.com/trash2bin/ai-character/internal/tools"
 )
@@ -48,6 +49,7 @@ type App struct {
 	Store     *pgstore.Store
 	Character *character.Composer
 	Mood      *mood.Service
+	News      *news.Collector
 }
 
 func New(deps Deps) (*App, error) {
@@ -70,7 +72,27 @@ func New(deps Deps) (*App, error) {
 		JournalThreshold: deps.Config.Mood.JournalThreshold,
 	}
 	storage.SetMoodSettings(moodSettings)
-	factory := tools.NewFactory(mood.NewTool(deps.Config.Character.ID, storage, moodSettings, deps.Config.Mood.MaxCallsPerSession))
+	storage.SetCharacter(deps.Config.Character.ID)
+	newsSettings := news.Settings{
+		TTL:        deps.Config.News.TTL,
+		Timeout:    deps.Config.News.Timeout,
+		Window:     deps.Config.News.Window,
+		Limit:      deps.Config.News.Limit,
+		Sources:    news.DefaultSettings().Sources,
+		MaxItems:   deps.Config.News.MaxItems,
+		Candidates: deps.Config.News.Candidates,
+		RetryAfter: deps.Config.News.RetryAfter,
+	}
+	newsCollector := &news.Collector{
+		Store:    storage,
+		Fetcher:  news.NewFetcher(newsSettings.Timeout, newsSettings.MaxItems),
+		Log:      deps.Log,
+		Settings: newsSettings,
+	}
+	factory := tools.NewFactory(
+		mood.NewTool(deps.Config.Character.ID, storage, moodSettings, deps.Config.Mood.MaxCallsPerSession),
+		news.NewTool(storage, newsSettings.Window),
+	)
 	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
 		Tools:         func(ref core.SessionRef) agenttools.ToolProvider { return factory.Provider(ref) },
@@ -114,6 +136,8 @@ func New(deps Deps) (*App, error) {
 		Reader: storage,
 		Writer: storage,
 		Mood:   storage,
+		News:   newsCollector,
+		Log:    deps.Log,
 		ID:     deps.Config.Character.ID,
 		Limit:  deps.Config.Character.PromptBytes,
 	}
@@ -136,11 +160,15 @@ func New(deps Deps) (*App, error) {
 		Front:       FrontID,
 		Prompts:     composer,
 		Life:        lifeEngine,
+		News:        newsCollector,
 		CharacterID: deps.Config.Character.ID,
 		BufferSize:  chat.BufferSize,
 		Retention:   chat.Retention,
 	}
-	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage, Character: composer, Mood: moodService}, nil
+	return &App{
+		Service: service, Jobs: runner, Chat: turns, Store: storage,
+		Character: composer, Mood: moodService, News: newsCollector,
+	}, nil
 }
 
 // неизвестная зона уже отсеяна конфигурацией, здесь достаточно UTC как запасного варианта.

@@ -36,6 +36,7 @@ type Config struct {
 	Character  Character
 	Life       Life
 	Mood       Mood
+	News       News
 	// инструменты приёмки обслуживаются только при включённом флаге
 	Admin bool
 }
@@ -103,6 +104,16 @@ type Mood struct {
 	MaxDeltaPerTurn    float64
 	JournalThreshold   float64
 	MaxCallsPerSession int
+}
+
+type News struct {
+	TTL        time.Duration
+	Timeout    time.Duration
+	Window     time.Duration
+	Limit      int
+	MaxItems   int
+	Candidates int
+	RetryAfter time.Duration
 }
 
 type Compaction struct {
@@ -187,6 +198,15 @@ func Load(lookup Lookup) (Config, error) {
 			JournalThreshold:   r.float("MOOD_JOURNAL_THRESHOLD", 0.02),
 			MaxCallsPerSession: r.integer("MOOD_MAX_CALLS_PER_SESSION", 3),
 		},
+		News: News{
+			TTL:        r.duration("NEWS_TTL", 30*time.Minute),
+			Timeout:    r.duration("NEWS_TIMEOUT", 10*time.Second),
+			Window:     r.duration("NEWS_WINDOW", 72*time.Hour),
+			Limit:      r.integer("NEWS_LIMIT", 5),
+			MaxItems:   r.integer("NEWS_MAX_ITEMS", 50),
+			Candidates: r.integer("NEWS_CANDIDATES", 200),
+			RetryAfter: r.duration("NEWS_RETRY_AFTER", 5*time.Minute),
+		},
 		Admin: r.boolean("ADMIN_MODE", false),
 		Budget: Budget{
 			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
@@ -230,6 +250,13 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Mood.MaxDeltaPerTurn > 0 && cfg.Mood.MaxDeltaPerTurn <= 1, "MOOD_MAX_DELTA_PER_TURN must be within 0..1")
 	r.check(cfg.Mood.JournalThreshold >= 0 && cfg.Mood.JournalThreshold < 1, "MOOD_JOURNAL_THRESHOLD must be within 0..1")
 	r.check(cfg.Mood.MaxCallsPerSession > 0, "MOOD_MAX_CALLS_PER_SESSION must be positive")
+	r.check(cfg.News.TTL > 0, "NEWS_TTL must be positive")
+	r.check(cfg.News.Timeout > 0, "NEWS_TIMEOUT must be positive")
+	r.check(cfg.News.Window > 0, "NEWS_WINDOW must be positive")
+	r.check(cfg.News.Limit > 0 && cfg.News.Limit <= 20, "NEWS_LIMIT must be within 1..20")
+	r.check(cfg.News.MaxItems > 0, "NEWS_MAX_ITEMS must be positive")
+	r.check(cfg.News.Candidates >= cfg.News.Limit, "NEWS_CANDIDATES must not be smaller than NEWS_LIMIT")
+	r.check(cfg.News.RetryAfter >= 0, "NEWS_RETRY_AFTER must not be negative")
 	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")

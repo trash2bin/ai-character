@@ -71,14 +71,18 @@ export function MessageList({
           <p className="py-2 text-center text-[12px] text-muted">Начало переписки</p>
         )}
         {messages.length === 0 && phase !== 'loading' && <EmptyState />}
-        {messages.map((message, index) => (
-          <Bubble
-            key={message.seq}
-            message={message}
-            streaming={streaming && index === messages.length - 1 && message.role === 'assistant'}
-            cancelled={cancelled && index === messages.length - 1 && message.role === 'assistant'}
-          />
-        ))}
+        {messages.map((message, index) =>
+          message.source === 'machine' ? (
+            <ServiceLine key={message.seq} text={message.text} />
+          ) : (
+            <Bubble
+              key={message.seq}
+              message={message}
+              streaming={streaming && index === messages.length - 1 && message.role === 'assistant'}
+              cancelled={cancelled && index === messages.length - 1 && message.role === 'assistant'}
+            />
+          ),
+        )}
         {serviceLines.map((line) => (
           <ServiceLine key={line} text={line} />
         ))}
