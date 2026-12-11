@@ -84,6 +84,17 @@ type CharacterFriend struct {
 	Archived    bool
 }
 
+type CharacterMood struct {
+	CharacterID     string
+	Valence         float64
+	Energy          float64
+	Tension         float64
+	BaselineValence float64
+	BaselineEnergy  float64
+	BaselineTension float64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type CharacterTopic struct {
 	CharacterID string
 	Slug        string
@@ -156,6 +167,24 @@ type Message struct {
 	CreatedAt      pgtype.Timestamptz
 	Source         string
 	SourceRef      pgtype.Text
+}
+
+type MoodChange struct {
+	ID            int64
+	CharacterID   string
+	Source        string
+	Reason        string
+	SourceRef     pgtype.Text
+	DeltaValence  float64
+	DeltaEnergy   float64
+	DeltaTension  float64
+	BeforeValence float64
+	BeforeEnergy  float64
+	BeforeTension float64
+	AfterValence  float64
+	AfterEnergy   float64
+	AfterTension  float64
+	CreatedAt     pgtype.Timestamptz
 }
 
 type Plan struct {

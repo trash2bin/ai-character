@@ -11,12 +11,137 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const insertLifeOccurrence = `-- name: InsertLifeOccurrence :execrows
+insert into life_occurrences (event_id, conversation_id, slot_at)
+values ($1, $2, $3)
+on conflict do nothing
+`
+
+type InsertLifeOccurrenceParams struct {
+	EventID        string
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+}
+
+func (q *Queries) InsertLifeOccurrence(ctx context.Context, arg InsertLifeOccurrenceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLifeOccurrence, arg.EventID, arg.ConversationID, arg.SlotAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertLifeSlot = `-- name: InsertLifeSlot :one
+insert into life_slots (conversation_id, slot_at, seed, considered, outcome, event_id, reason)
+values ($1, $2, $3, $4, $5, $6, $7)
+on conflict (conversation_id, slot_at) do update
+    set slot_at = life_slots.slot_at
+returning outcome, event_id, reason, (xmax = 0) as inserted
+`
+
+type InsertLifeSlotParams struct {
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+	Seed           int64
+	Considered     []byte
+	Outcome        string
+	EventID        pgtype.Text
+	Reason         string
+}
+
+type InsertLifeSlotRow struct {
+	Outcome  string
+	EventID  pgtype.Text
+	Reason   string
+	Inserted bool
+}
+
+func (q *Queries) InsertLifeSlot(ctx context.Context, arg InsertLifeSlotParams) (InsertLifeSlotRow, error) {
+	row := q.db.QueryRow(ctx, insertLifeSlot,
+		arg.ConversationID,
+		arg.SlotAt,
+		arg.Seed,
+		arg.Considered,
+		arg.Outcome,
+		arg.EventID,
+		arg.Reason,
+	)
+	var i InsertLifeSlotRow
+	err := row.Scan(
+		&i.Outcome,
+		&i.EventID,
+		&i.Reason,
+		&i.Inserted,
+	)
+	return i, err
+}
+
+const lastLifeOccurrences = `-- name: LastLifeOccurrences :many
+select event_id, max(slot_at)::timestamptz as slot_at
+from life_occurrences
+where conversation_id = $1
+group by event_id
+`
+
+type LastLifeOccurrencesRow struct {
+	EventID string
+	SlotAt  pgtype.Timestamptz
+}
+
+func (q *Queries) LastLifeOccurrences(ctx context.Context, conversationID string) ([]LastLifeOccurrencesRow, error) {
+	rows, err := q.db.Query(ctx, lastLifeOccurrences, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastLifeOccurrencesRow
+	for rows.Next() {
+		var i LastLifeOccurrencesRow
+		if err := rows.Scan(&i.EventID, &i.SlotAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lastLifeSlot = `-- name: LastLifeSlot :one
+select slot_at, outcome, event_id, reason
+from life_slots
+where conversation_id = $1
+order by slot_at desc
+limit 1
+`
+
+type LastLifeSlotRow struct {
+	SlotAt  pgtype.Timestamptz
+	Outcome string
+	EventID pgtype.Text
+	Reason  string
+}
+
+func (q *Queries) LastLifeSlot(ctx context.Context, conversationID string) (LastLifeSlotRow, error) {
+	row := q.db.QueryRow(ctx, lastLifeSlot, conversationID)
+	var i LastLifeSlotRow
+	err := row.Scan(
+		&i.SlotAt,
+		&i.Outcome,
+		&i.EventID,
+		&i.Reason,
+	)
+	return i, err
+}
+
 const listActiveLifeEvents = `-- name: ListActiveLifeEvents :many
-select id, arc_id, kind, text, place_slug, news_topic, friend_slugs, mood_impact,
-       tell_user, chance_per_hour, min_gap_hours, active
-from life_events
-where active
-order by id
+select e.id, e.arc_id, e.kind, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact,
+       e.tell_user, e.chance_per_hour, e.min_gap_hours, e.active
+from life_events e
+where e.active
+  and (e.arc_id is null or exists (select 1 from life_arcs a where a.id = e.arc_id and a.active))
+order by e.id
 `
 
 type ListActiveLifeEventsRow struct {
@@ -103,6 +228,80 @@ func (q *Queries) ListLifeArcs(ctx context.Context) ([]ListLifeArcsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listLifeEvents = `-- name: ListLifeEvents :many
+select id, arc_id, kind, text, place_slug, news_topic, friend_slugs, mood_impact,
+       tell_user, chance_per_hour, min_gap_hours, active
+from life_events
+order by id
+`
+
+type ListLifeEventsRow struct {
+	ID            string
+	ArcID         pgtype.Text
+	Kind          string
+	Text          string
+	PlaceSlug     pgtype.Text
+	NewsTopic     pgtype.Text
+	FriendSlugs   []byte
+	MoodImpact    []byte
+	TellUser      bool
+	ChancePerHour float64
+	MinGapHours   int32
+	Active        bool
+}
+
+func (q *Queries) ListLifeEvents(ctx context.Context) ([]ListLifeEventsRow, error) {
+	rows, err := q.db.Query(ctx, listLifeEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLifeEventsRow
+	for rows.Next() {
+		var i ListLifeEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ArcID,
+			&i.Kind,
+			&i.Text,
+			&i.PlaceSlug,
+			&i.NewsTopic,
+			&i.FriendSlugs,
+			&i.MoodImpact,
+			&i.TellUser,
+			&i.ChancePerHour,
+			&i.MinGapHours,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markLifeOccurrencePublished = `-- name: MarkLifeOccurrencePublished :exec
+update life_occurrences
+set published = true
+where event_id = $1
+  and conversation_id = $2
+  and slot_at = $3
+`
+
+type MarkLifeOccurrencePublishedParams struct {
+	EventID        string
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+}
+
+func (q *Queries) MarkLifeOccurrencePublished(ctx context.Context, arg MarkLifeOccurrencePublishedParams) error {
+	_, err := q.db.Exec(ctx, markLifeOccurrencePublished, arg.EventID, arg.ConversationID, arg.SlotAt)
+	return err
 }
 
 const upsertLifeArc = `-- name: UpsertLifeArc :exec

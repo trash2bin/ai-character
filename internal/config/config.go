@@ -34,6 +34,8 @@ type Config struct {
 	Budget     Budget
 	Jobs       Jobs
 	Character  Character
+	Life       Life
+	Mood       Mood
 	// инструменты приёмки обслуживаются только при включённом флаге
 	Admin bool
 }
@@ -86,6 +88,21 @@ type Jobs struct {
 type Character struct {
 	ID          string
 	PromptBytes int
+}
+
+// жизнь персонажа: слот это час в таймзоне города, догон ограничен лимитом публикаций.
+type Life struct {
+	Timezone        string
+	MaxPublications int
+	QuietHours      int
+	MaxCatchUpSlots int
+}
+
+type Mood struct {
+	HalfLife           time.Duration
+	MaxDeltaPerTurn    float64
+	JournalThreshold   float64
+	MaxCallsPerSession int
 }
 
 type Compaction struct {
@@ -158,6 +175,18 @@ func Load(lookup Lookup) (Config, error) {
 			ID:          r.str("CHARACTER_ID", "nina"),
 			PromptBytes: r.integer("PROMPT_MAX_BYTES", 12000),
 		},
+		Life: Life{
+			Timezone:        r.str("LIFE_TIMEZONE", "Europe/Moscow"),
+			MaxPublications: r.integer("LIFE_MAX_PUBLICATIONS", 3),
+			QuietHours:      r.integer("LIFE_QUIET_HOURS", 2),
+			MaxCatchUpSlots: r.integer("LIFE_MAX_CATCHUP_SLOTS", 168),
+		},
+		Mood: Mood{
+			HalfLife:           r.duration("MOOD_HALF_LIFE", 12*time.Hour),
+			MaxDeltaPerTurn:    r.float("MOOD_MAX_DELTA_PER_TURN", 0.15),
+			JournalThreshold:   r.float("MOOD_JOURNAL_THRESHOLD", 0.02),
+			MaxCallsPerSession: r.integer("MOOD_MAX_CALLS_PER_SESSION", 3),
+		},
 		Admin: r.boolean("ADMIN_MODE", false),
 		Budget: Budget{
 			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
@@ -191,6 +220,16 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Jobs.MaxTurns > 0, "JOB_MAX_TURNS must be positive")
 	r.check(cfg.Character.ID != "", "CHARACTER_ID must not be empty")
 	r.check(cfg.Character.PromptBytes > 0, "PROMPT_MAX_BYTES must be positive")
+	r.check(cfg.Life.MaxPublications > 0, "LIFE_MAX_PUBLICATIONS must be positive")
+	r.check(cfg.Life.QuietHours > 0, "LIFE_QUIET_HOURS must be positive")
+	r.check(cfg.Life.MaxCatchUpSlots > 0 && cfg.Life.MaxCatchUpSlots <= 24*30, "LIFE_MAX_CATCHUP_SLOTS must be positive and at most a month of hours")
+	if _, err := time.LoadLocation(cfg.Life.Timezone); err != nil {
+		r.check(false, "LIFE_TIMEZONE must be a known IANA zone")
+	}
+	r.check(cfg.Mood.HalfLife > 0, "MOOD_HALF_LIFE must be positive")
+	r.check(cfg.Mood.MaxDeltaPerTurn > 0 && cfg.Mood.MaxDeltaPerTurn <= 1, "MOOD_MAX_DELTA_PER_TURN must be within 0..1")
+	r.check(cfg.Mood.JournalThreshold >= 0 && cfg.Mood.JournalThreshold < 1, "MOOD_JOURNAL_THRESHOLD must be within 0..1")
+	r.check(cfg.Mood.MaxCallsPerSession > 0, "MOOD_MAX_CALLS_PER_SESSION must be positive")
 	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")

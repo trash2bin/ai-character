@@ -31,8 +31,47 @@ from life_arcs
 order by id;
 
 -- name: ListActiveLifeEvents :many
+select e.id, e.arc_id, e.kind, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact,
+       e.tell_user, e.chance_per_hour, e.min_gap_hours, e.active
+from life_events e
+where e.active
+  and (e.arc_id is null or exists (select 1 from life_arcs a where a.id = e.arc_id and a.active))
+order by e.id;
+
+-- name: LastLifeSlot :one
+select slot_at, outcome, event_id, reason
+from life_slots
+where conversation_id = $1
+order by slot_at desc
+limit 1;
+
+-- name: InsertLifeSlot :one
+insert into life_slots (conversation_id, slot_at, seed, considered, outcome, event_id, reason)
+values ($1, $2, $3, $4, $5, $6, $7)
+on conflict (conversation_id, slot_at) do update
+    set slot_at = life_slots.slot_at
+returning outcome, event_id, reason, (xmax = 0) as inserted;
+
+-- name: InsertLifeOccurrence :execrows
+insert into life_occurrences (event_id, conversation_id, slot_at)
+values ($1, $2, $3)
+on conflict do nothing;
+
+-- name: LastLifeOccurrences :many
+select event_id, max(slot_at)::timestamptz as slot_at
+from life_occurrences
+where conversation_id = $1
+group by event_id;
+
+-- name: MarkLifeOccurrencePublished :exec
+update life_occurrences
+set published = true
+where event_id = $1
+  and conversation_id = $2
+  and slot_at = $3;
+
+-- name: ListLifeEvents :many
 select id, arc_id, kind, text, place_slug, news_topic, friend_slugs, mood_impact,
        tell_user, chance_per_hour, min_gap_hours, active
 from life_events
-where active
 order by id;

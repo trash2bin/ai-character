@@ -4,6 +4,9 @@ import { AVATAR_STATES, Avatar } from '../chat/Avatar';
 import { ApiError } from '../../lib/api';
 import { CharacterCardView } from './CharacterCard';
 import { GreetingEditor } from './GreetingEditor';
+import { LifeEditor } from './LifeEditor';
+import { MoodCard } from './MoodCard';
+import { MoodEditor } from './MoodEditor';
 import { cn } from '../../lib/utils';
 
 const STATE_NAMES: Record<string, string> = {
@@ -29,8 +32,9 @@ export function Panel({
   return (
     <Tabs.Root defaultValue="character" className={cn('flex h-full flex-col', className)}>
       <div className="flex items-center border-b border-line pr-2">
-        <Tabs.List className="flex flex-1 gap-1 px-2 pt-2" aria-label="Панель">
+        <Tabs.List className="flex flex-1 gap-1 overflow-x-auto px-2 pt-2" aria-label="Панель">
           <Tab value="character">Персонаж</Tab>
+          <Tab value="mood">Настроение</Tab>
           <Tab value="talk">Общение</Tab>
           {admin && <Tab value="admin">Админ панель</Tab>}
         </Tabs.List>
@@ -39,7 +43,7 @@ export function Panel({
             type="button"
             onClick={onClose}
             aria-label="Закрыть панель"
-            className="rounded-lg p-2 text-muted transition-colors hover:bg-surface-2 hover:text-text lg:hidden"
+            className="shrink-0 rounded-lg p-2 text-muted transition-colors hover:bg-surface-2 hover:text-text lg:hidden"
           >
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
               <path d="M6 6l12 12M18 6 6 18" />
@@ -49,6 +53,9 @@ export function Panel({
       </div>
       <Tabs.Content value="character" className="flex-1 overflow-y-auto p-4">
         <CharacterCardView />
+      </Tabs.Content>
+      <Tabs.Content value="mood" className="flex-1 overflow-y-auto p-4">
+        <MoodCard />
       </Tabs.Content>
       <Tabs.Content value="talk" className="flex-1 overflow-y-auto p-4">
         <div className="rounded-[13px] border border-dashed border-line p-4 text-[13px] leading-relaxed text-muted">
@@ -63,6 +70,8 @@ export function Panel({
         </div>
         <ResetConversation onReset={onResetConversation} />
         <GreetingEditor />
+        <LifeEditor />
+        <MoodEditor />
         <div className="mt-4 rounded-[13px] border border-line bg-surface-2 p-4">
           <p className="text-[13px] font-medium">Состояния аватара</p>
           <div className="mt-3 grid grid-cols-3 gap-3">

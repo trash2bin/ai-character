@@ -60,18 +60,49 @@ export type AgentEvent = {
   error?: string;
 };
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    credentials: 'same-origin',
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-  });
+// cookie с идентичностью выдаётся первым ответом: два параллельных запроса без неё
+// завели бы двух пользователей, и диалог достался бы тому, кто проиграл гонку
+let bootstrap: Promise<CharacterCard> | null = null;
+let identity: Promise<void> | null = null;
+
+// кэшируется разобранный ответ, а не Response: тело читается один раз
+function firstCall(): Promise<CharacterCard> {
+  bootstrap ??= fetch('/api/character', { credentials: 'same-origin' })
+    .then((response) => parse<CharacterCard>(response))
+    .catch((error: unknown) => {
+      bootstrap = null;
+      throw error;
+    });
+  return bootstrap;
+}
+
+function identityReady(): Promise<void> {
+  identity ??= firstCall().then(
+    () => undefined,
+    () => {
+      identity = null;
+    },
+  );
+  return identity;
+}
+
+async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as Partial<ApiErrorBody>;
     throw new ApiError(response.status, body);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  await identityReady();
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+  });
+  return parse<T>(response);
 }
 
 export function sendMessage(conversationId: string, text: string): Promise<Turn> {
@@ -129,7 +160,7 @@ export type CharacterCard = {
 };
 
 export function loadCharacter(): Promise<CharacterCard> {
-  return call<CharacterCard>('/api/character');
+  return firstCall();
 }
 
 // первая реплика канона: в пустом диалоге она появляется один раз
@@ -155,4 +186,88 @@ export type ClientConfig = { admin: boolean };
 // что включено на сервере: без флага админ-панели в клиенте нет вовсе
 export function loadConfig(): Promise<ClientConfig> {
   return call<ClientConfig>('/api/config');
+}
+
+export type LifeImpact = { valence: number; energy: number; tension: number };
+
+export type LifeArc = { ID: string; Title: string; Summary: string; Active: boolean };
+
+export type LifeEvent = {
+  ID: string;
+  ArcID: string;
+  Kind: string;
+  Text: string;
+  PlaceSlug: string;
+  NewsTopic: string;
+  Friends: string[] | null;
+  Impact: LifeImpact;
+  TellUser: boolean;
+  ChancePerHour: number;
+  MinGapHours: number;
+  Active: boolean;
+};
+
+export type LifeCatalog = { arcs: LifeArc[] | null; events: LifeEvent[] | null };
+
+// журнал жизни целиком: админка показывает и выключенные записи
+export function loadLife(): Promise<LifeCatalog> {
+  return call<LifeCatalog>('/api/admin/life');
+}
+
+export type LifeEventInput = {
+  arc: string;
+  kind: string;
+  text: string;
+  place: string;
+  news_topic: string;
+  friends: string[];
+  mood_impact: LifeImpact;
+  tell_user: boolean;
+  chance_per_hour: number;
+  min_gap_hours: number;
+  active: boolean;
+};
+
+export function saveLifeEvent(slug: string, input: LifeEventInput): Promise<LifeEvent> {
+  return call<LifeEvent>(`/api/admin/life/events/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export function saveLifeArc(slug: string, input: { title: string; summary: string; active: boolean }): Promise<LifeArc> {
+  return call<LifeArc>(`/api/admin/life/arcs/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+export type MoodAxes = { valence: number; energy: number; tension: number };
+
+export type MoodChange = {
+  Source: string;
+  Reason: string;
+  SourceRef: string;
+  Delta: MoodAxes;
+  Before: MoodAxes;
+  After: MoodAxes;
+  At: string;
+};
+
+export type MoodView = { label: string; axes: MoodAxes; changes: MoodChange[] | null };
+
+export function loadMood(): Promise<MoodView> {
+  return call<MoodView>('/api/mood?limit=20');
+}
+
+export function resetMood(): Promise<{ label: string; axes: MoodAxes }> {
+  return call<{ label: string; axes: MoodAxes }>('/api/mood/reset', { method: 'POST' });
+}
+
+export function adminMood(delta: MoodAxes): Promise<{ label: string; axes: MoodAxes }> {
+  return call<{ label: string; axes: MoodAxes }>('/api/admin/mood', { method: 'PUT', body: JSON.stringify(delta) });
+}
+
+export function adminResetMood(): Promise<{ label: string; axes: MoodAxes }> {
+  return call<{ label: string; axes: MoodAxes }>('/api/admin/mood/reset', { method: 'POST' });
 }

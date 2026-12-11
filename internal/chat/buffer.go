@@ -114,6 +114,13 @@ func (b *buffer) unsubscribe(sub *Subscriber) {
 	}
 }
 
+// сообщает, что поток сессии завершён: буфер живёт ещё retention, но ход уже кончился
+func (b *buffer) finished() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
 func (b *buffer) close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()

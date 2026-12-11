@@ -18,6 +18,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/db"
 	"github.com/trash2bin/ai-character/internal/httpapi"
+	"github.com/trash2bin/ai-character/internal/life"
 	"github.com/trash2bin/ai-character/internal/obs"
 	"github.com/trash2bin/ai-character/web"
 )
@@ -81,6 +82,8 @@ func run() error {
 		Chat:          built.Chat,
 		Character:     built.Character,
 		Conversations: built.Store,
+		Life:          &life.Admin{Store: built.Store},
+		Mood:          built.Mood,
 		Admin:         cfg.Admin,
 		Static:        assets,
 		InFlight:      inFlight,

@@ -4,8 +4,11 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
@@ -64,4 +67,192 @@ func (s *Store) SaveLife(ctx context.Context, snapshot life.Snapshot) error {
 // пустая строка значит «связи нет»: внешний ключ не принимает пустую строку как null
 func text(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
+}
+
+func (s *Store) ActiveLifeEvents(ctx context.Context) ([]life.Event, error) {
+	rows, err := s.q.ListActiveLifeEvents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list active life events: %w", err)
+	}
+	events := make([]life.Event, 0, len(rows))
+	for _, row := range rows {
+		event, err := toEvent(row)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, nil
+}
+
+func (s *Store) LastLifeSlot(ctx context.Context, conversationID string) (life.Decision, bool, error) {
+	row, err := s.q.LastLifeSlot(ctx, conversationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return life.Decision{}, false, nil
+	}
+	if err != nil {
+		return life.Decision{}, false, fmt.Errorf("last life slot: %w", err)
+	}
+	return life.Decision{
+		SlotAt:  row.SlotAt.Time,
+		Outcome: life.Outcome(row.Outcome),
+		EventID: row.EventID.String,
+		Reason:  row.Reason,
+	}, true, nil
+}
+
+// журнал главнее расчёта: повторный догон получает сохранённое решение слота, а не новое
+func (s *Store) RecordLifeSlot(ctx context.Context, conversationID string, decision life.Decision) (life.Decision, bool, error) {
+	considered, err := json.Marshal(decision.Considered)
+	if err != nil {
+		return life.Decision{}, false, fmt.Errorf("encode considered events: %w", err)
+	}
+	if considered == nil {
+		considered = []byte("[]")
+	}
+	row, err := s.q.InsertLifeSlot(ctx, sqlcdb.InsertLifeSlotParams{
+		ConversationID: conversationID,
+		SlotAt:         pgtype.Timestamptz{Time: decision.SlotAt, Valid: true},
+		Seed:           decision.Seed,
+		Considered:     considered,
+		Outcome:        string(decision.Outcome),
+		EventID:        text(decision.EventID),
+		Reason:         decision.Reason,
+	})
+	if err != nil {
+		return life.Decision{}, false, fmt.Errorf("record life slot %s: %w", decision.SlotAt, err)
+	}
+	stored := life.Decision{
+		SlotAt:     decision.SlotAt,
+		Seed:       decision.Seed,
+		Considered: decision.Considered,
+		Outcome:    life.Outcome(row.Outcome),
+		EventID:    row.EventID.String,
+		Reason:     row.Reason,
+	}
+	return stored, row.Inserted, nil
+}
+
+func (s *Store) RecordLifeOccurrence(ctx context.Context, conversationID string, occurrence life.Occurrence) error {
+	_, err := s.q.InsertLifeOccurrence(ctx, sqlcdb.InsertLifeOccurrenceParams{
+		EventID:        occurrence.EventID,
+		ConversationID: conversationID,
+		SlotAt:         pgtype.Timestamptz{Time: occurrence.SlotAt, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("record life occurrence %s: %w", occurrence.EventID, err)
+	}
+	return nil
+}
+
+func (s *Store) LastLifeOccurrences(ctx context.Context, conversationID string) (map[string]time.Time, error) {
+	rows, err := s.q.LastLifeOccurrences(ctx, conversationID)
+	if err != nil {
+		return nil, fmt.Errorf("last life occurrences: %w", err)
+	}
+	seen := make(map[string]time.Time, len(rows))
+	for _, row := range rows {
+		seen[row.EventID] = row.SlotAt.Time
+	}
+	return seen, nil
+}
+
+func toEvent(row sqlcdb.ListActiveLifeEventsRow) (life.Event, error) {
+	var friends []string
+	if len(row.FriendSlugs) > 0 {
+		if err := json.Unmarshal(row.FriendSlugs, &friends); err != nil {
+			return life.Event{}, fmt.Errorf("decode friends of %s: %w", row.ID, err)
+		}
+	}
+	var impact life.Impact
+	if len(row.MoodImpact) > 0 {
+		if err := json.Unmarshal(row.MoodImpact, &impact); err != nil {
+			return life.Event{}, fmt.Errorf("decode impact of %s: %w", row.ID, err)
+		}
+	}
+	return life.Event{
+		ID:            row.ID,
+		ArcID:         row.ArcID.String,
+		Kind:          life.Kind(row.Kind),
+		Text:          row.Text,
+		PlaceSlug:     row.PlaceSlug.String,
+		NewsTopic:     row.NewsTopic.String,
+		Friends:       friends,
+		Impact:        impact,
+		TellUser:      row.TellUser,
+		ChancePerHour: row.ChancePerHour,
+		MinGapHours:   int(row.MinGapHours),
+		Active:        row.Active,
+	}, nil
+}
+
+func (s *Store) ListLifeArcs(ctx context.Context) ([]life.Arc, error) {
+	rows, err := s.q.ListLifeArcs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list life arcs: %w", err)
+	}
+	arcs := make([]life.Arc, 0, len(rows))
+	for _, row := range rows {
+		arcs = append(arcs, life.Arc{ID: row.ID, Title: row.Title, Summary: row.Summary, Active: row.Active})
+	}
+	return arcs, nil
+}
+
+func (s *Store) ListLifeEvents(ctx context.Context) ([]life.Event, error) {
+	rows, err := s.q.ListLifeEvents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list life events: %w", err)
+	}
+	events := make([]life.Event, 0, len(rows))
+	for _, row := range rows {
+		event, err := toEvent(sqlcdb.ListActiveLifeEventsRow(row))
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, nil
+}
+
+func (s *Store) SaveLifeArc(ctx context.Context, arc life.Arc) error {
+	if err := s.q.UpsertLifeArc(ctx, sqlcdb.UpsertLifeArcParams{
+		ID:      arc.ID,
+		Title:   arc.Title,
+		Summary: arc.Summary,
+		Active:  arc.Active,
+	}); err != nil {
+		return fmt.Errorf("save life arc %s: %w", arc.ID, err)
+	}
+	return nil
+}
+
+func (s *Store) SaveLifeEvent(ctx context.Context, event life.Event) error {
+	friends, err := json.Marshal(event.Friends)
+	if err != nil {
+		return fmt.Errorf("encode friends of %s: %w", event.ID, err)
+	}
+	if event.Friends == nil {
+		friends = []byte("[]")
+	}
+	impact, err := json.Marshal(event.Impact)
+	if err != nil {
+		return fmt.Errorf("encode impact of %s: %w", event.ID, err)
+	}
+	if err := s.q.UpsertLifeEvent(ctx, sqlcdb.UpsertLifeEventParams{
+		ID:            event.ID,
+		ArcID:         text(event.ArcID),
+		Kind:          string(event.Kind),
+		Text:          event.Text,
+		PlaceSlug:     text(event.PlaceSlug),
+		NewsTopic:     text(event.NewsTopic),
+		FriendSlugs:   friends,
+		MoodImpact:    impact,
+		TellUser:      event.TellUser,
+		ChancePerHour: event.ChancePerHour,
+		MinGapHours:   int32(event.MinGapHours),
+		Active:        event.Active,
+	}); err != nil {
+		return fmt.Errorf("save life event %s: %w", event.ID, err)
+	}
+	return nil
 }

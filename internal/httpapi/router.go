@@ -26,6 +26,10 @@ type Deps struct {
 	Character Character
 	// Conversations нужен сбросу диалога в приёмке.
 	Conversations Conversations
+	// Life необязателен: без него админка жизни не рисуется и не отвечает.
+	Life LifeAdmin
+	// Mood необязателен: без него маршрутов настроения нет.
+	Mood Mood
 	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
 	Admin bool
 	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
@@ -57,6 +61,10 @@ func Routes(d Deps) http.Handler {
 		api.mux.Handle("POST /api/conversations/{id}/opening", d.openConversation())
 		api.mux.Handle("GET /api/sessions/{id}/events", d.sessionEvents())
 		api.mux.Handle("POST /api/sessions/{id}/cancel", d.cancelSession())
+	}
+	if d.Mood != nil {
+		api.mux.Handle("GET /api/mood", d.moodView())
+		api.mux.Handle("POST /api/mood/reset", d.resetMood())
 	}
 	if d.Admin {
 		d.adminRoutes(api.mux)

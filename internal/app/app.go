@@ -4,6 +4,7 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/trash2bin/agentygo/agent"
@@ -17,7 +18,9 @@ import (
 	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
+	"github.com/trash2bin/ai-character/internal/life"
 	"github.com/trash2bin/ai-character/internal/llmclient"
+	"github.com/trash2bin/ai-character/internal/mood"
 	"github.com/trash2bin/ai-character/internal/pgstore"
 	"github.com/trash2bin/ai-character/internal/tools"
 )
@@ -44,6 +47,7 @@ type App struct {
 	Chat      *chat.Service
 	Store     *pgstore.Store
 	Character *character.Composer
+	Mood      *mood.Service
 }
 
 func New(deps Deps) (*App, error) {
@@ -59,7 +63,14 @@ func New(deps Deps) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	factory := tools.NewFactory()
+	// настроение двигает только тул модели и события жизни: других путей нет
+	moodSettings := mood.Settings{
+		HalfLife:         deps.Config.Mood.HalfLife,
+		MaxDeltaPerTurn:  deps.Config.Mood.MaxDeltaPerTurn,
+		JournalThreshold: deps.Config.Mood.JournalThreshold,
+	}
+	storage.SetMoodSettings(moodSettings)
+	factory := tools.NewFactory(mood.NewTool(deps.Config.Character.ID, storage, moodSettings, deps.Config.Mood.MaxCallsPerSession))
 	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
 		Tools:         func(ref core.SessionRef) agenttools.ToolProvider { return factory.Provider(ref) },
@@ -102,8 +113,18 @@ func New(deps Deps) (*App, error) {
 	composer := &character.Composer{
 		Reader: storage,
 		Writer: storage,
+		Mood:   storage,
 		ID:     deps.Config.Character.ID,
 		Limit:  deps.Config.Character.PromptBytes,
+	}
+	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
+	lifeEngine := &life.Engine{
+		Mood:    moodService,
+		CatchUp: life.NewService(storage, lifeLocation(deps.Config.Life.Timezone), deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
+		Publisher: &life.Publisher{
+			Store: storage,
+		},
+		Log: deps.Log,
 	}
 	busySet := busy.New()
 	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
@@ -114,11 +135,21 @@ func New(deps Deps) (*App, error) {
 		Log:         deps.Log,
 		Front:       FrontID,
 		Prompts:     composer,
+		Life:        lifeEngine,
 		CharacterID: deps.Config.Character.ID,
 		BufferSize:  chat.BufferSize,
 		Retention:   chat.Retention,
 	}
-	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage, Character: composer}, nil
+	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage, Character: composer, Mood: moodService}, nil
+}
+
+// неизвестная зона уже отсеяна конфигурацией, здесь достаточно UTC как запасного варианта.
+func lifeLocation(name string) *time.Location {
+	location, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return location
 }
 
 func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Router, error) {

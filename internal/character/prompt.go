@@ -24,7 +24,7 @@ var (
 type Context struct {
 	Profile    Profile
 	Friends    []Friend
-	Mood       string
+	Mood       MoodLine
 	City       string
 	Facts      []string
 	FactsTotal int
@@ -36,6 +36,12 @@ type Context struct {
 type profileBlock struct {
 	Profile
 	Friends []Friend
+}
+
+// это метка настроения и причина последнего изменения: чисел в контексте нет.
+type MoodLine struct {
+	Label  string
+	Reason string
 }
 
 type factsBlock struct {
@@ -63,8 +69,8 @@ func (c Context) blocks() (map[string]string, error) {
 		"profile":    profileBlock{Profile: c.Profile, Friends: active},
 	}
 	// блок без данных не попадает в промпт вовсе: пустой заголовок ничего не сообщает
-	if c.Mood != "" {
-		data["mood"] = map[string]string{"Label": c.Mood}
+	if c.Mood.Label != "" {
+		data["mood"] = c.Mood
 	}
 	if c.City != "" {
 		data["city"] = c.City

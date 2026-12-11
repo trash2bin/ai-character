@@ -78,6 +78,7 @@ export function useConversation() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [sessionId, setSessionId] = useState('');
+  const healedRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
   // своя реплика видна сразу: история подтвердит её только после фиксации хода
@@ -137,7 +138,14 @@ export function useConversation() {
     try {
       const greeting = await openConversation(conversationId);
       setMessages((current) => mergePages(current, [greeting]));
-    } catch {
+    } catch (error) {
+      // 404 значит, что диалог принадлежит прежней идентичности: свой заводим заново
+      if (error instanceof ApiError && error.status === 404 && !healedRef.current) {
+        healedRef.current = true;
+        const fresh = newConversationId();
+        writeStore(conversationKey, fresh);
+        setConversationId(fresh);
+      }
       // без канона диалог просто остаётся пустым
     }
   }, [conversationId]);

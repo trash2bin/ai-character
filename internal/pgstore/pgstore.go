@@ -4,12 +4,14 @@ package pgstore
 import (
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
+	"github.com/trash2bin/ai-character/internal/mood"
 )
 
 // курсор страницы истории не является номером реплики.
@@ -32,8 +34,15 @@ type Store struct {
 	log       *slog.Logger
 	budget    core.Budget
 	jobBudget core.Budget
+	mood      mood.Settings
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, budget, jobBudget core.Budget) *Store {
-	return &Store{pool: pool, q: sqlcdb.New(pool), log: log, budget: budget, jobBudget: jobBudget}
+	return &Store{
+		pool: pool, q: sqlcdb.New(pool), log: log, budget: budget, jobBudget: jobBudget,
+		mood: mood.Settings{HalfLife: 12 * time.Hour, MaxDeltaPerTurn: 0.15, JournalThreshold: 0.02},
+	}
 }
+
+// передаёт объявленные пределы настроения: без них затухание и кламп не работают.
+func (s *Store) SetMoodSettings(settings mood.Settings) { s.mood = settings }

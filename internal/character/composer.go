@@ -30,12 +30,19 @@ type Writer interface {
 	SaveCharacter(ctx context.Context, snapshot Snapshot) (int, bool, error)
 }
 
+// даёт метку настроения и причину последнего изменения.
+type MoodReader interface {
+	MoodLine(ctx context.Context, characterID string) (MoodLine, error)
+}
+
 type Composer struct {
 	Reader Reader
 	// Writer необязателен: без него правки канона из приёмки недоступны.
 	Writer Writer
-	ID     string
-	Limit  int
+	// Mood необязателен: без него в контексте нет строки настроения.
+	Mood  MoodReader
+	ID    string
+	Limit int
 }
 
 // правит приветствие в действующем снимке: изменение создаёт новую версию канона.
@@ -69,11 +76,18 @@ func (c *Composer) Prompt(ctx context.Context) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	text, err := Build(Context{
+	context := Context{
 		Profile: snapshot.Profile,
 		Friends: snapshot.Friends,
 		Topics:  snapshot.Topics,
-	}, c.Limit)
+	}
+	if c.Mood != nil {
+		// без строки настроения разговор продолжается: блок необязателен, как и остальные
+		if line, err := c.Mood.MoodLine(ctx, c.ID); err == nil {
+			context.Mood = line
+		}
+	}
+	text, err := Build(context, c.Limit)
 	if err != nil {
 		return "", 0, err
 	}

@@ -42,7 +42,7 @@ func fullContext() Context {
 			Slug: "marina", Name: "Марина Гусева", Kind: KindColleague,
 			Role: "старший киномеханик", Relation: "подруга", Warmth: 0.84, Met: "в аппаратной",
 		}},
-		Mood:       "скорее усталая",
+		Mood:       MoodLine{Label: "скорее устало", Reason: "разговор задел"},
 		City:       "Петербург, Петроградская сторона",
 		Facts:      []string{"работает по ночам"},
 		FactsTotal: 1,
@@ -180,4 +180,28 @@ func hasCyrillic(value string) bool {
 		}
 	}
 	return false
+}
+
+// числа осей в контекст не попадают: только метка и причина словами
+func TestMoodLineHasNoNumbers(t *testing.T) {
+	context := fullContext()
+	context.Mood = MoodLine{Label: "напряжённо", Reason: "разговор задел"}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	start := strings.Index(prompt, "Сейчас ты")
+	if start < 0 {
+		t.Fatal("mood block is missing")
+	}
+	line := prompt[start:]
+	if end := strings.Index(line, "\n"); end >= 0 {
+		line = line[:end]
+	}
+	if strings.ContainsAny(line, "0123456789") {
+		t.Fatalf("mood line carries numbers: %q", line)
+	}
+	if !strings.Contains(line, "напряжённо") || !strings.Contains(line, "разговор задел") {
+		t.Fatalf("mood line = %q", line)
+	}
 }

@@ -50,6 +50,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.HTTP.BodyLimit != 64<<10 {
 		t.Fatalf("body limit = %d", cfg.HTTP.BodyLimit)
 	}
+	if cfg.Life.Timezone != "Europe/Moscow" || cfg.Life.MaxPublications != 3 {
+		t.Fatalf("life = %+v", cfg.Life)
+	}
 }
 
 func TestAdminModeComesFromFlag(t *testing.T) {
@@ -89,6 +92,9 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"relative base url": {"LLM_BASE_URL": "api.example.com"},
 		"soft above hard":   {"COMPACTION_SOFT_TOKENS": "50000"},
 		"min above max":     {"DB_MIN_CONNS": "16"},
+		"unknown timezone":  {"LIFE_TIMEZONE": "Mars/Olympus"},
+		"zero publications": {"LIFE_MAX_PUBLICATIONS": "0"},
+		"catch up forever":  {"LIFE_MAX_CATCHUP_SLOTS": "9000"},
 	}
 	for name, patch := range cases {
 		t.Run(name, func(t *testing.T) {

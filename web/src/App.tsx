@@ -7,13 +7,30 @@ import { TypingDots } from './components/chat/TypingDots';
 import { Panel } from './components/panel/Panel';
 import { Button } from './components/ui/button';
 import { useConversation } from './hooks/useConversation';
-import { loadConfig } from './lib/api';
+import { loadConfig, loadMood } from './lib/api';
 
 export function App() {
   const chat = useConversation();
   const [panelOpen, setPanelOpen] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const [mood, setMood] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () =>
+      void loadMood()
+        .then((view) => {
+          if (!cancelled) setMood(view.label);
+        })
+        .catch(() => undefined);
+    refresh();
+    window.addEventListener('mood-changed', refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('mood-changed', refresh);
+    };
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia('(min-width: 1024px)');
@@ -57,6 +74,7 @@ export function App() {
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-display text-[15px] font-semibold">Нина</h1>
             <p className="flex items-center truncate text-[12px] text-muted">
+              {mood && <span className="mr-1">{mood} ·</span>}
               {chat.busy ? 'занята' : chat.streaming ? <>печатает<TypingDots /></> : 'в сети'}
             </p>
           </div>

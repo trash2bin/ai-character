@@ -12,6 +12,15 @@ func (d Deps) adminRoutes(mux *http.ServeMux) {
 	if d.Conversations != nil {
 		mux.Handle("DELETE /api/admin/conversations/{id}", d.resetConversation())
 	}
+	if d.Mood != nil {
+		mux.Handle("PUT /api/admin/mood", d.manualMood())
+		mux.Handle("POST /api/admin/mood/reset", d.adminResetMood())
+	}
+	if d.Life != nil {
+		mux.Handle("GET /api/admin/life", d.lifeCatalog())
+		mux.Handle("PUT /api/admin/life/events/{slug}", d.saveLifeEvent())
+		mux.Handle("PUT /api/admin/life/arcs/{slug}", d.saveLifeArc())
+	}
 }
 
 func adminActions(w http.ResponseWriter, r *http.Request) {
@@ -19,6 +28,11 @@ func adminActions(w http.ResponseWriter, r *http.Request) {
 		"actions": []string{
 			"PUT /api/admin/character/greeting",
 			"DELETE /api/admin/conversations/{id}",
+			"GET /api/admin/life",
+			"PUT /api/admin/life/events/{slug}",
+			"PUT /api/admin/life/arcs/{slug}",
+			"PUT /api/admin/mood",
+			"POST /api/admin/mood/reset",
 		},
 	})
 }

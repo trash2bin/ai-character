@@ -114,6 +114,16 @@ func (s *Store) SaveCharacter(ctx context.Context, snapshot character.Snapshot) 
 	if err := saveCharacterRows(ctx, q, snapshot); err != nil {
 		return 0, false, err
 	}
+	// базовая линия настроения задаётся темпераментом; текущее состояние сид не сбрасывает
+	baseline := snapshot.Profile.Temperament.Baseline
+	if err := q.UpsertMoodBaseline(ctx, sqlcdb.UpsertMoodBaselineParams{
+		CharacterID: snapshot.Profile.ID,
+		Valence:     baseline.Valence,
+		Energy:      baseline.Energy,
+		Tension:     baseline.Tension,
+	}); err != nil {
+		return 0, false, fmt.Errorf("save mood baseline: %w", err)
+	}
 	current, err := q.CurrentVersion(ctx, snapshot.Profile.ID)
 	if err != nil {
 		return 0, false, fmt.Errorf("read character version: %w", err)

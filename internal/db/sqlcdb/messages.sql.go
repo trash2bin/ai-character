@@ -7,6 +7,8 @@ package sqlcdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const firstMessage = `-- name: FirstMessage :one
@@ -27,6 +29,32 @@ func (q *Queries) FirstMessage(ctx context.Context, conversationID string) (Firs
 	var i FirstMessageRow
 	err := row.Scan(&i.Seq, &i.Role, &i.Parts)
 	return i, err
+}
+
+const insertMachineMessage = `-- name: InsertMachineMessage :one
+insert into messages (conversation_id, seq, role, parts, source, source_ref)
+values ($1, $2, 'assistant', $3, 'machine', $4)
+on conflict (conversation_id, source, source_ref) where source_ref is not null do nothing
+returning seq
+`
+
+type InsertMachineMessageParams struct {
+	ConversationID string
+	Seq            int64
+	Parts          []byte
+	SourceRef      pgtype.Text
+}
+
+func (q *Queries) InsertMachineMessage(ctx context.Context, arg InsertMachineMessageParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertMachineMessage,
+		arg.ConversationID,
+		arg.Seq,
+		arg.Parts,
+		arg.SourceRef,
+	)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
 }
 
 const insertMessage = `-- name: InsertMessage :exec

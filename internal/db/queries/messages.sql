@@ -19,3 +19,9 @@ select seq, role, parts from messages
 where conversation_id = $1 and role in ('user', 'assistant')
 order by seq
 limit 1;
+
+-- name: InsertMachineMessage :one
+insert into messages (conversation_id, seq, role, parts, source, source_ref)
+values ($1, $2, 'assistant', $3, 'machine', $4)
+on conflict (conversation_id, source, source_ref) where source_ref is not null do nothing
+returning seq;

@@ -68,6 +68,11 @@ type Store interface {
 	EnsureOpening(ctx context.Context, conversationID, text string) (StoredMessage, error)
 }
 
+// жизнь персонажа: догон и публикация событий перед стартом сессии.
+type Life interface {
+	BeforeTurn(ctx context.Context, conversationID string)
+}
+
 // системный промпт хода и первая реплика из канона.
 type Prompts interface {
 	Prompt(ctx context.Context) (string, int, error)
@@ -110,6 +115,7 @@ type Service struct {
 	Front string
 	// Prompts необязателен: без канона ход идёт без системного промпта.
 	Prompts     Prompts
+	Life        Life
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
@@ -139,6 +145,11 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 			return Turn{}, fmt.Errorf("%w: conversation belongs to another user", ErrNotFound)
 		}
 		return Turn{}, fmt.Errorf("create conversation: %w", err)
+	}
+	// публикация встаёт в лог раньше реплики, иначе переписка выглядит перевёрнутой,
+	// но только если ход действительно начнётся: иначе журнал жизни сдвинется зря
+	if s.Life != nil && !s.active(conversationID) {
+		s.Life.BeforeTurn(ctx, conversationID)
 	}
 	prompt, version, err := s.prompt(ctx)
 	if err != nil {
@@ -348,6 +359,18 @@ func (s *Service) drain(sessionID string, buf *buffer, events <-chan core.Event)
 		delete(s.sessions, sessionID)
 		s.mu.Unlock()
 	})
+}
+
+// сообщает, идёт ли по диалогу ход: ядро откажет второму старту, а публикация уже случилась бы
+func (s *Service) active(conversationID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range s.sessions {
+		if rec.conversationID == conversationID && !rec.buf.finished() {
+			return true
+		}
+	}
+	return false
 }
 
 // забывает буферы диалога: после сброса старые сессии не должны отдавать поток.
