@@ -1,0 +1,63 @@
+@import 'tailwindcss';
+
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/manrope/wght.css';
+@import '@fontsource/rubik/cyrillic-500.css';
+@import '@fontsource/rubik/cyrillic-600.css';
+@import '@fontsource/rubik/latin-500.css';
+@import '@fontsource/rubik/latin-600.css';
+
+@theme {
+  --color-bg: #262d3f;
+  --color-surface: #303a52;
+  --color-surface-2: #2b3348;
+  --color-line: #3d4762;
+  --color-text: #f4f0fa;
+  --color-muted: #a4aac6;
+  --color-accent: #fc85ae;
+  --color-accent-2: #9e579d;
+  --color-bubble-me: #574b90;
+  --color-on-accent: #3a1f2c;
+
+  --font-display: 'Rubik', system-ui, sans-serif;
+  --font-speech: 'Manrope Variable', system-ui, sans-serif;
+  --font-ui: 'Inter Variable', system-ui, sans-serif;
+
+  --radius-bubble: 16px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior-y: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
