@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Composer } from './components/chat/Composer';
 import { LiveRegion } from './components/chat/LiveRegion';
+import { Avatar } from './components/chat/Avatar';
 import { MessageList } from './components/chat/MessageList';
 import { TypingDots } from './components/chat/TypingDots';
 import { Panel } from './components/panel/Panel';
@@ -38,14 +39,7 @@ export function App() {
     <div className="flex h-full bg-bg text-text">
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-line bg-bg px-4 py-3">
-          <picture>
-            <source srcSet="/avatar/neutral-256.webp 256w, /avatar/neutral.webp 1024w" sizes="40px" type="image/webp" />
-            <img
-              src="/avatar/neutral-256.webp"
-              alt=""
-              className="h-10 w-10 rounded-full object-cover ring-1 ring-line"
-            />
-          </picture>
+          <Avatar px={40} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-display text-[15px] font-semibold">Нина</h1>
             <p className="flex items-center truncate text-[12px] text-muted">
@@ -57,20 +51,6 @@ export function App() {
           </Button>
         </header>
 
-        {chat.failure && (
-          <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-2 text-[12px]">
-            <span className="min-w-0 truncate text-muted">
-              {chat.failure.message}
-              {chat.failure.requestId && <span className="ml-2 text-muted">{chat.failure.requestId}</span>}
-            </span>
-            {chat.failure.retryable && (
-              <Button size="sm" variant="outline" onClick={chat.retry}>
-                {chat.failure.kind === 'turn' ? 'Ещё раз' : 'Повторить'}
-              </Button>
-            )}
-          </div>
-        )}
-
         <MessageList
           messages={chat.messages}
           phase={chat.phase}
@@ -79,7 +59,7 @@ export function App() {
           statusText={chat.statusText}
           hasOlder={chat.hasOlder}
           loadingOlder={chat.loadingOlder}
-          serviceLines={chat.serviceLines}
+          serviceLines={chat.notice ? [...chat.serviceLines, chat.notice.text] : chat.serviceLines}
           onLoadOlder={() => void chat.loadOlder()}
           onCancel={() => void chat.cancel()}
         />

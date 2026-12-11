@@ -22,7 +22,7 @@ export type Phase =
   | 'busy'
   | 'offline';
 
-export type Failure = { message: string; retryable: boolean; requestId: string; kind: 'send' | 'turn' | 'stream' };
+export type Notice = { text: string; requestId: string };
 
 const conversationKey = 'nina.conversation';
 const draftKey = 'nina.draft';
@@ -74,7 +74,7 @@ export function useConversation() {
   const [serviceLines, setServiceLines] = useState<string[]>([]);
   const [statusText, setStatusText] = useState('');
   const [phase, setPhase] = useState<Phase>('loading');
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [sessionId, setSessionId] = useState('');
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -83,7 +83,6 @@ export function useConversation() {
 
   const streamRef = useRef<SessionStream | null>(null);
   const streamedRef = useRef('');
-  const lastSentRef = useRef('');
   const finishedRef = useRef(false);
   const reconnectRef = useRef(0);
 
@@ -162,12 +161,7 @@ export function useConversation() {
             }
             if (event.kind === 'failed') {
               finishedRef.current = true;
-              setFailure({
-                message: event.error ?? 'персонаж не ответил',
-                retryable: true,
-                requestId: '',
-                kind: 'turn',
-              });
+              setNotice({ text: event.error ?? 'Нина не ответила', requestId: '' });
               setPhase('failed');
               void settle();
               return;
@@ -190,7 +184,7 @@ export function useConversation() {
           },
           onError: (error) => {
             finishedRef.current = true;
-            setFailure({ message: error.message, retryable: true, requestId: '', kind: 'stream' });
+            setNotice({ text: error.message, requestId: '' });
             setPhase('offline');
             // история авторитетнее потока: незавершённый пузырь не должен висеть вторым ответом
             void settle().catch(() => undefined);
@@ -202,7 +196,7 @@ export function useConversation() {
               void settle();
               return;
             }
-            setFailure({ message: error.message, retryable: false, requestId: '', kind: 'stream' });
+            setNotice({ text: error.message, requestId: '' });
             setPhase('offline');
           },
           onClose: () => {
@@ -212,7 +206,7 @@ export function useConversation() {
             }
             // поток закрылся штатно, но ход не закончился: догоняем с последнего номера
             if (reconnectRef.current >= 3) {
-              setFailure({ message: 'поток прерван', retryable: true, requestId: '', kind: 'stream' });
+              setNotice({ text: 'связь прервалась', requestId: '' });
               setPhase('offline');
               return;
             }
@@ -249,11 +243,9 @@ export function useConversation() {
           setPhase('idle');
           return;
         }
-        setFailure({
-          message: error instanceof Error ? error.message : 'история не загрузилась',
-          retryable: true,
+        setNotice({
+          text: error instanceof Error ? error.message : 'история не загрузилась',
           requestId: error instanceof ApiError ? error.requestId : '',
-          kind: 'stream',
         });
         setPhase('offline');
       }
@@ -283,11 +275,10 @@ export function useConversation() {
       const trimmed = text.trim();
       if (!trimmed || busy) return;
       if (phase === 'sending' || phase === 'waiting' || phase === 'generating') return;
-      lastSentRef.current = trimmed;
       reconnectRef.current = 0;
       setCancelledText('');
       setServiceLines([]);
-      setFailure(null);
+      setNotice(null);
       setDraft('');
       setPhase('sending');
       try {
@@ -296,12 +287,7 @@ export function useConversation() {
         attach(turn.session_id);
       } catch (error) {
         const api = error instanceof ApiError ? error : null;
-        setFailure({
-          message: api?.message ?? 'реплика не отправилась',
-          retryable: api?.retryable ?? true,
-          requestId: api?.requestId ?? '',
-          kind: 'send',
-        });
+        setNotice({ text: api?.message ?? 'реплика не отправилась', requestId: api?.requestId ?? '' });
         setDraft(trimmed);
         if (api?.code === 'busy') {
           setBusy(true);
@@ -313,24 +299,6 @@ export function useConversation() {
     },
     [attach, busy, conversationId, phase, refreshLatest, setDraft],
   );
-
-  const retry = useCallback(() => {
-    setFailure(null);
-    if (phase === 'offline' && sessionId) {
-      reconnectRef.current = 0;
-      attach(sessionId);
-      return;
-    }
-    if (phase === 'offline') {
-      setPhase('loading');
-      void refreshLatest()
-        .then(() => setPhase('idle'))
-        .catch(() => setPhase('offline'));
-      return;
-    }
-    const text = lastSentRef.current;
-    if (text) void send(text);
-  }, [attach, phase, refreshLatest, send, sessionId]);
 
   const cancel = useCallback(async () => {
     if (!sessionId) return;
@@ -375,7 +343,7 @@ export function useConversation() {
     streaming,
     hasStreamedText: streamed.length > 0,
     statusText,
-    failure,
+    notice,
     busy,
     draft,
     setDraft,
@@ -383,7 +351,6 @@ export function useConversation() {
     hasOlder: Boolean(cursor),
     loadingOlder,
     send,
-    retry,
     cancel,
     loadOlder,
   };
