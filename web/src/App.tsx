@@ -79,6 +79,7 @@ export function App() {
           statusText={chat.statusText}
           hasOlder={chat.hasOlder}
           loadingOlder={chat.loadingOlder}
+          serviceLines={chat.serviceLines}
           onLoadOlder={() => void chat.loadOlder()}
           onCancel={() => void chat.cancel()}
         />

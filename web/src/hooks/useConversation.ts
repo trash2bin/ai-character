@@ -71,6 +71,7 @@ export function useConversation() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamed, setStreamed] = useState('');
   const [cancelledText, setCancelledText] = useState('');
+  const [serviceLines, setServiceLines] = useState<string[]>([]);
   const [statusText, setStatusText] = useState('');
   const [phase, setPhase] = useState<Phase>('loading');
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -152,6 +153,11 @@ export function useConversation() {
             if (event.kind === 'final_text' && event.text) {
               streamedRef.current = event.text;
               setStreamed(event.text);
+              return;
+            }
+            if (event.kind === 'budget' || event.kind === 'warning') {
+              const text = event.text ?? (event.kind === 'budget' ? 'ход упёрся в бюджет' : 'предупреждение');
+              setServiceLines((current) => [...current, text]);
               return;
             }
             if (event.kind === 'failed') {
@@ -280,6 +286,7 @@ export function useConversation() {
       lastSentRef.current = trimmed;
       reconnectRef.current = 0;
       setCancelledText('');
+      setServiceLines([]);
       setFailure(null);
       setDraft('');
       setPhase('sending');
@@ -372,6 +379,7 @@ export function useConversation() {
     busy,
     draft,
     setDraft,
+    serviceLines,
     hasOlder: Boolean(cursor),
     loadingOlder,
     send,
