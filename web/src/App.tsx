@@ -7,10 +7,12 @@ import { TypingDots } from './components/chat/TypingDots';
 import { Panel } from './components/panel/Panel';
 import { Button } from './components/ui/button';
 import { useConversation } from './hooks/useConversation';
+import { loadConfig } from './lib/api';
 
 export function App() {
   const chat = useConversation();
   const [panelOpen, setPanelOpen] = useState(false);
+  const [admin, setAdmin] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
 
   useEffect(() => {
@@ -18,6 +20,18 @@ export function App() {
     const onChange = (event: MediaQueryListEvent) => setWide(event.matches);
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadConfig()
+      .then((config) => {
+        if (!cancelled) setAdmin(config.admin);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -77,7 +91,7 @@ export function App() {
 
       {wide ? (
         <aside className="w-[20.5rem] shrink-0 border-l border-line bg-surface">
-          <Panel />
+          <Panel admin={admin} onResetConversation={chat.reset} />
         </aside>
       ) : (
         panelOpen && (
@@ -89,7 +103,7 @@ export function App() {
               onClick={() => setPanelOpen(false)}
             />
             <aside className="fixed inset-y-0 right-0 z-20 w-[min(20rem,88vw)] border-l border-line bg-surface">
-              <Panel onClose={() => setPanelOpen(false)} />
+              <Panel admin={admin} onClose={() => setPanelOpen(false)} onResetConversation={chat.reset} />
             </aside>
           </>
         )

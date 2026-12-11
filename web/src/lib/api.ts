@@ -94,3 +94,65 @@ export function loadState(conversationId: string): Promise<State> {
 export function cancelSession(sessionId: string): Promise<void> {
   return call<void>(`/api/sessions/${sessionId}/cancel`, { method: 'POST' });
 }
+
+export type CharacterProfile = {
+  id: string;
+  name: string;
+  age: number;
+  origin: string;
+  job: string;
+  biography: string;
+  greeting: string;
+  habits: string[];
+  interests: string[];
+  speech_quirks: string[];
+  temperament: { mood_baseline: { valence: number; energy: number; tension: number }; label: string };
+};
+
+export type CharacterFriend = {
+  slug: string;
+  name: string;
+  age: number;
+  kind: string;
+  role: string;
+  relation: string;
+  warmth: number;
+  met: string;
+  archived: boolean;
+};
+
+export type CharacterCard = {
+  profile: CharacterProfile;
+  friends: CharacterFriend[];
+  topics: { slug: string; label: string; synonyms: string[] }[];
+  version: number;
+};
+
+export function loadCharacter(): Promise<CharacterCard> {
+  return call<CharacterCard>('/api/character');
+}
+
+// первая реплика канона: в пустом диалоге она появляется один раз
+export function openConversation(conversationId: string): Promise<Message> {
+  return call<Message>(`/api/conversations/${conversationId}/opening`, { method: 'POST' });
+}
+
+// правка канона из админ-панели: без флага на сервере маршрута нет
+export function saveGreeting(greeting: string): Promise<{ version: number }> {
+  return call<{ version: number }>('/api/admin/character/greeting', {
+    method: 'PUT',
+    body: JSON.stringify({ greeting }),
+  });
+}
+
+// сброс диалога в приёмке: удаляет переписку, чтобы проверить новый разговор с чистого листа
+export function resetConversation(conversationId: string): Promise<void> {
+  return call<void>(`/api/admin/conversations/${conversationId}`, { method: 'DELETE' });
+}
+
+export type ClientConfig = { admin: boolean };
+
+// что включено на сервере: без флага админ-панели в клиенте нет вовсе
+export function loadConfig(): Promise<ClientConfig> {
+  return call<ClientConfig>('/api/config');
+}

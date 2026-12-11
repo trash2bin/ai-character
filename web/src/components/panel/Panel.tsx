@@ -1,5 +1,9 @@
+import { useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { AVATAR_STATES, Avatar } from '../chat/Avatar';
+import { ApiError } from '../../lib/api';
+import { CharacterCardView } from './CharacterCard';
+import { GreetingEditor } from './GreetingEditor';
 import { cn } from '../../lib/utils';
 
 const STATE_NAMES: Record<string, string> = {
@@ -11,14 +15,24 @@ const STATE_NAMES: Record<string, string> = {
   tense: 'напряжённое',
 };
 
-export function Panel({ className, onClose }: { className?: string; onClose?: () => void }) {
+export function Panel({
+  className,
+  admin,
+  onClose,
+  onResetConversation,
+}: {
+  className?: string;
+  admin: boolean;
+  onClose?: () => void;
+  onResetConversation?: () => Promise<void>;
+}) {
   return (
     <Tabs.Root defaultValue="character" className={cn('flex h-full flex-col', className)}>
       <div className="flex items-center border-b border-line pr-2">
         <Tabs.List className="flex flex-1 gap-1 px-2 pt-2" aria-label="Панель">
           <Tab value="character">Персонаж</Tab>
           <Tab value="talk">Общение</Tab>
-          <Tab value="admin">Админ панель</Tab>
+          {admin && <Tab value="admin">Админ панель</Tab>}
         </Tabs.List>
         {onClose && (
           <button
@@ -34,24 +48,21 @@ export function Panel({ className, onClose }: { className?: string; onClose?: ()
         )}
       </div>
       <Tabs.Content value="character" className="flex-1 overflow-y-auto p-4">
-        <div className="rounded-[13px] border border-line bg-surface-2 p-4">
-          <p className="font-display text-[15px]">Нина Ковалёва, 33</p>
-          <p className="mt-1 text-[13px] leading-relaxed text-muted">
-            Помощник киномеханика в кинотеатре «Аврора», Санкт-Петербург. Карточка наполнится вместе с профилем
-            персонажа.
-          </p>
-        </div>
+        <CharacterCardView />
       </Tabs.Content>
       <Tabs.Content value="talk" className="flex-1 overflow-y-auto p-4">
         <div className="rounded-[13px] border border-dashed border-line p-4 text-[13px] leading-relaxed text-muted">
           Настройки общения появятся вместе с адаптацией: инициатива, краткость, юмор и просьба словами.
         </div>
       </Tabs.Content>
-      <Tabs.Content value="admin" className="flex-1 overflow-y-auto p-4">
+      {admin && (
+        <Tabs.Content value="admin" className="flex-1 overflow-y-auto p-4">
         <div className="rounded-[13px] border border-dashed border-line p-4 text-[13px] leading-relaxed text-muted">
           Прожить время, обновить новости, сбросить адаптацию и настроение. Кнопки появляются вместе с изменениями,
           которые их приносят, и работают только при включённом флаге на сервере.
         </div>
+        <ResetConversation onReset={onResetConversation} />
+        <GreetingEditor />
         <div className="mt-4 rounded-[13px] border border-line bg-surface-2 p-4">
           <p className="text-[13px] font-medium">Состояния аватара</p>
           <div className="mt-3 grid grid-cols-3 gap-3">
@@ -63,8 +74,50 @@ export function Panel({ className, onClose }: { className?: string; onClose?: ()
             ))}
           </div>
         </div>
-      </Tabs.Content>
+        </Tabs.Content>
+      )}
     </Tabs.Root>
+  );
+}
+
+// удаляет переписку целиком: иначе новый разговор начинается поверх старого
+function ResetConversation({ onReset }: { onReset?: () => Promise<void> }) {
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!onReset) return null;
+
+  const run = async () => {
+    setBusy(true);
+    setStatus('Удаляю диалог…');
+    try {
+      await onReset();
+      setStatus('Диалог начат заново');
+    } catch (error) {
+      const api = error instanceof ApiError ? error : null;
+      setStatus(api?.status === 404 ? 'Недоступно: сервер запущен без ADMIN_MODE' : 'Не получилось');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-[13px] border border-line bg-surface-2 p-4">
+      <p className="text-[13px] font-medium">Диалог</p>
+      <p className="mt-1 text-[12px] leading-relaxed text-muted">
+        Удаляет всю переписку и начинает разговор заново, с первой реплики.
+      </p>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted">{status}</span>
+        <button
+          type="button"
+          onClick={() => void run()}
+          disabled={busy}
+          className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-text transition-colors hover:border-accent disabled:opacity-60"
+        >
+          Сбросить диалог
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -72,7 +125,7 @@ function Tab({ value, children }: { value: string; children: string }) {
   return (
     <Tabs.Trigger
       value={value}
-      className="rounded-t-lg px-3 py-2 text-[13px] text-muted data-[state=active]:bg-surface data-[state=active]:text-text"
+      className="whitespace-nowrap rounded-t-lg px-3 py-2 text-[13px] text-muted data-[state=active]:bg-surface data-[state=active]:text-text"
     >
       {children}
     </Tabs.Trigger>

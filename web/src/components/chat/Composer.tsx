@@ -11,10 +11,8 @@ type Props = {
   busy: boolean;
 };
 
+// подсказка нужна только когда ввод закрыт не по ходу ответа: ход виден в шапке
 const blockedReason: Partial<Record<Phase, string>> = {
-  sending: 'Отправляю',
-  waiting: 'Ждём ответ',
-  generating: 'Нина пишет',
   busy: 'Нина занята другим разговором',
 };
 

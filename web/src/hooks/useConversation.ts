@@ -5,6 +5,8 @@ import {
   cancelSession,
   loadPage,
   loadState,
+  openConversation,
+  resetConversation,
   sendMessage,
   type Message,
   type Page,
@@ -67,7 +69,7 @@ function mergePages(current: Message[], incoming: Message[]): Message[] {
 }
 
 export function useConversation() {
-  const [conversationId] = useState(storedConversationId);
+  const [conversationId, setConversationId] = useState(storedConversationId);
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamed, setStreamed] = useState('');
   const [cancelledText, setCancelledText] = useState('');
@@ -78,6 +80,8 @@ export function useConversation() {
   const [sessionId, setSessionId] = useState('');
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
+  // своя реплика видна сразу: история подтвердит её только после фиксации хода
+  const [pending, setPending] = useState('');
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraftState] = useState(() => readStore(draftKey) ?? '');
 
@@ -85,33 +89,71 @@ export function useConversation() {
   const streamedRef = useRef('');
   const finishedRef = useRef(false);
   const reconnectRef = useRef(0);
+  const frameRef = useRef(0);
+  const pendingRef = useRef('');
 
   const setDraft = useCallback((value: string) => {
     setDraftState(value);
     writeStore(draftKey, value);
   }, []);
 
+  // текст приходит кусками чаще, чем успевает перерисоваться кадр: пачкаем состояние раз в кадр
+  const pushStreamed = useCallback((text: string) => {
+    streamedRef.current = text;
+    if (frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      setStreamed(streamedRef.current);
+    });
+  }, []);
+
   const detach = useCallback(() => {
     streamRef.current?.stop();
     streamRef.current = null;
+    if (frameRef.current) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    }
+  }, []);
+
+  const markPending = useCallback((text: string) => {
+    pendingRef.current = text;
+    setPending(text);
   }, []);
 
   const refreshLatest = useCallback(async (): Promise<Page> => {
     const page = await loadPage(conversationId);
     setMessages((current) => mergePages(current, page.messages));
     setCursor((current) => current ?? page.next_cursor);
+    // история догнала отправленную реплику: временная копия больше не нужна
+    if (pendingRef.current && page.messages.some((item) => item.role === 'user' && item.text === pendingRef.current)) {
+      markPending('');
+    }
     return page;
+  }, [conversationId, markPending]);
+
+  // первая реплика приходит из канона: пустой диалог не должен выглядеть брошенным
+  const openDialog = useCallback(async () => {
+    try {
+      const greeting = await openConversation(conversationId);
+      setMessages((current) => mergePages(current, [greeting]));
+    } catch {
+      // без канона диалог просто остаётся пустым
+    }
   }, [conversationId]);
 
+  // поток закончился, но история могла ещё не дописаться: текст держится до подтверждения,
+  // иначе ответ пропадает на кадр и возвращается уже отформатированным
   const settle = useCallback(async () => {
-    try {
-      await refreshLatest();
-    } finally {
-      setStreamed('');
+    const page = await refreshLatest().catch(() => null);
+    const answer = streamedRef.current;
+    const stored = page?.messages.some((item) => item.role === 'assistant' && item.text.trim() === answer.trim());
+    if (answer === '' || stored) {
       streamedRef.current = '';
-      setStatusText('');
-      setPhase((current) => (current === 'cancelled' || current === 'failed' ? current : 'idle'));
+      setStreamed('');
     }
+    setStatusText('');
+    setPhase((current) => (current === 'cancelled' || current === 'failed' ? current : 'idle'));
   }, [refreshLatest]);
 
   const attach = useCallback(
@@ -135,8 +177,7 @@ export function useConversation() {
               return;
             }
             if (event.kind === 'text') {
-              streamedRef.current += event.text ?? '';
-              setStreamed(streamedRef.current);
+              pushStreamed(streamedRef.current + (event.text ?? ''));
               setPhase('generating');
               return;
             }
@@ -150,8 +191,7 @@ export function useConversation() {
               return;
             }
             if (event.kind === 'final_text' && event.text) {
-              streamedRef.current = event.text;
-              setStreamed(event.text);
+              pushStreamed(event.text);
               return;
             }
             if (event.kind === 'budget' || event.kind === 'warning') {
@@ -219,7 +259,7 @@ export function useConversation() {
       streamRef.current = stream;
       stream.start();
     },
-    [detach, refreshLatest, settle],
+    [detach, pushStreamed, refreshLatest, settle],
   );
 
   useEffect(() => {
@@ -237,10 +277,12 @@ export function useConversation() {
           return;
         }
         setPhase(state.busy ? 'busy' : 'idle');
+        if (page.messages.length === 0) void openDialog();
       } catch (error) {
         if (cancelled) return;
         if (error instanceof ApiError && error.status === 404) {
           setPhase('idle');
+          void openDialog();
           return;
         }
         setNotice({
@@ -254,7 +296,7 @@ export function useConversation() {
       cancelled = true;
       detach();
     };
-  }, [attach, conversationId, detach]);
+  }, [attach, conversationId, detach, openDialog]);
 
   // занятость снимается сама: фоновый прогон живёт вне этого экрана
   useEffect(() => {
@@ -280,6 +322,7 @@ export function useConversation() {
       setServiceLines([]);
       setNotice(null);
       setDraft('');
+      markPending(trimmed);
       setPhase('sending');
       try {
         const turn = await sendMessage(conversationId, trimmed);
@@ -288,6 +331,7 @@ export function useConversation() {
       } catch (error) {
         const api = error instanceof ApiError ? error : null;
         setNotice({ text: api?.message ?? 'реплика не отправилась', requestId: api?.requestId ?? '' });
+        markPending('');
         setDraft(trimmed);
         if (api?.code === 'busy') {
           setBusy(true);
@@ -297,8 +341,30 @@ export function useConversation() {
         setPhase('failed');
       }
     },
-    [attach, busy, conversationId, phase, refreshLatest, setDraft],
+    [attach, busy, conversationId, markPending, phase, refreshLatest, setDraft],
   );
+
+  // приёмка: старый диалог удаляется, новый начинается с первой реплики канона
+  const reset = useCallback(async () => {
+    await resetConversation(conversationId);
+    detach();
+    const next = newConversationId();
+    // диалог заводится сразу, чтобы экран не начинался с пустого 404
+    const greeting = await openConversation(next).catch(() => null);
+    writeStore(conversationKey, next);
+    setConversationId(next);
+    setMessages(greeting ? [greeting] : []);
+    setStreamed('');
+    streamedRef.current = '';
+    setCancelledText('');
+    setPending('');
+    pendingRef.current = '';
+    setServiceLines([]);
+    setNotice(null);
+    setStatusText('');
+    setCursor(undefined);
+    setPhase('loading');
+  }, [conversationId, detach]);
 
   const cancel = useCallback(async () => {
     if (!sessionId) return;
@@ -326,15 +392,19 @@ export function useConversation() {
   const visible = useMemo(() => {
     const last = messages[messages.length - 1];
     const nextSeq = (last?.seq ?? 0) + 1;
-    if (streamed && !(last?.role === 'assistant' && last.text === streamed)) {
-      return [...messages, { seq: nextSeq, role: 'assistant' as const, text: streamed }];
+    const replySeq = nextSeq + 0.5;
+    const shown = pending ? [...messages, { seq: nextSeq, role: 'user' as const, text: pending }] : [...messages];
+    if (streamed) {
+      // история авторитетнее потока: уже сохранённый ответ не показывается вторым
+      if (last?.role === 'assistant' && last.text === streamed) return shown;
+      shown.push({ seq: replySeq, role: 'assistant' as const, text: streamed });
+      return shown;
     }
-    if (streamed) return messages;
     if (cancelledText && last?.text !== cancelledText) {
-      return [...messages, { seq: nextSeq, role: 'assistant' as const, text: cancelledText }];
+      shown.push({ seq: replySeq, role: 'assistant' as const, text: cancelledText });
     }
-    return messages;
-  }, [cancelledText, messages, streamed]);
+    return shown;
+  }, [cancelledText, messages, pending, streamed]);
 
   return {
     conversationId,
@@ -352,6 +422,7 @@ export function useConversation() {
     loadingOlder,
     send,
     cancel,
+    reset,
     loadOlder,
   };
 }
