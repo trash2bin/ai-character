@@ -9,6 +9,26 @@ import (
 	"context"
 )
 
+const firstMessage = `-- name: FirstMessage :one
+select seq, role, parts from messages
+where conversation_id = $1 and role in ('user', 'assistant')
+order by seq
+limit 1
+`
+
+type FirstMessageRow struct {
+	Seq   int64
+	Role  string
+	Parts []byte
+}
+
+func (q *Queries) FirstMessage(ctx context.Context, conversationID string) (FirstMessageRow, error) {
+	row := q.db.QueryRow(ctx, firstMessage, conversationID)
+	var i FirstMessageRow
+	err := row.Scan(&i.Seq, &i.Role, &i.Parts)
+	return i, err
+}
+
 const insertMessage = `-- name: InsertMessage :exec
 insert into messages (conversation_id, seq, role, parts)
 values ($1, $2, $3, $4)

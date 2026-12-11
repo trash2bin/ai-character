@@ -13,3 +13,9 @@ select seq, role, parts from messages
 where conversation_id = $1 and ($2::bigint = 0 or seq < $2)
 order by seq desc
 limit $3;
+
+-- name: FirstMessage :one
+select seq, role, parts from messages
+where conversation_id = $1 and role in ('user', 'assistant')
+order by seq
+limit 1;

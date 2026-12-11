@@ -35,6 +35,32 @@ func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversation
 	return result.RowsAffected(), nil
 }
 
+const deleteConversation = `-- name: DeleteConversation :execrows
+delete from conversations where id = $1 and user_id = $2
+`
+
+type DeleteConversationParams struct {
+	ID     string
+	UserID string
+}
+
+func (q *Queries) DeleteConversation(ctx context.Context, arg DeleteConversationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteConversation, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSessionProfiles = `-- name: DeleteSessionProfiles :exec
+delete from session_profiles where session_id = any ($1::text[])
+`
+
+func (q *Queries) DeleteSessionProfiles(ctx context.Context, dollar_1 []string) error {
+	_, err := q.db.Exec(ctx, deleteSessionProfiles, dollar_1)
+	return err
+}
+
 const listConversations = `-- name: ListConversations :many
 select id, user_id, created_at_unix, updated_at_ms
 from conversations
@@ -60,6 +86,30 @@ func (q *Queries) ListConversations(ctx context.Context, userID string) ([]Conve
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionIDs = `-- name: ListSessionIDs :many
+select id from sessions where conversation_id = $1
+`
+
+func (q *Queries) ListSessionIDs(ctx context.Context, conversationID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listSessionIDs, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -18,3 +18,12 @@ select id from conversations where id = $1 for update;
 
 -- name: TouchConversation :exec
 update conversations set updated_at_ms = $2 where id = $1;
+
+-- name: ListSessionIDs :many
+select id from sessions where conversation_id = $1;
+
+-- name: DeleteSessionProfiles :exec
+delete from session_profiles where session_id = any ($1::text[]);
+
+-- name: DeleteConversation :execrows
+delete from conversations where id = $1 and user_id = $2;

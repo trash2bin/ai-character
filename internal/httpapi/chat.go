@@ -32,6 +32,8 @@ type Chat interface {
 	FinalText(ctx context.Context, sessionID string) (string, error)
 	History(ctx context.Context, userID, conversationID, cursor string, limit int) (chat.Page, error)
 	State(ctx context.Context, userID, conversationID string) (chat.State, error)
+	Opening(ctx context.Context, userID, conversationID string) (chat.Message, error)
+	Forget(conversationID string)
 }
 
 type sendRequest struct {

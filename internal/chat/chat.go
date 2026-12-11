@@ -57,13 +57,21 @@ type Agent interface {
 	Stop(ctx context.Context, sessionID string) error
 }
 
-// даёт создание диалога и историю для итогового текста.
+// даёт создание диалога, историю и запись версии канона под сессию.
 type Store interface {
 	CreateConversation(ctx context.Context, conversation core.Conversation) error
 	LoadConversation(ctx context.Context, conversationID string) (core.Conversation, error)
 	LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error)
 	LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]StoredMessage, string, error)
 	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
+	SaveSessionProfile(ctx context.Context, sessionID, characterID string, version int) error
+	EnsureOpening(ctx context.Context, conversationID, text string) (StoredMessage, error)
+}
+
+// системный промпт хода и первая реплика из канона.
+type Prompts interface {
+	Prompt(ctx context.Context) (string, int, error)
+	Opening(ctx context.Context) (string, error)
 }
 
 // реплика истории в том виде, в каком её видит клиент.
@@ -95,14 +103,16 @@ type State struct {
 }
 
 type Service struct {
-	Agent        Agent
-	Store        Store
-	Busy         *busy.Set
-	Log          *slog.Logger
-	Front        string
-	SystemPrompt string
-	BufferSize   int
-	Retention    time.Duration
+	Agent Agent
+	Store Store
+	Busy  *busy.Set
+	Log   *slog.Logger
+	Front string
+	// Prompts необязателен: без канона ход идёт без системного промпта.
+	Prompts     Prompts
+	CharacterID string
+	BufferSize  int
+	Retention   time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*record
@@ -130,11 +140,15 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 		}
 		return Turn{}, fmt.Errorf("create conversation: %w", err)
 	}
+	prompt, version, err := s.prompt(ctx)
+	if err != nil {
+		return Turn{}, err
+	}
 	session, err := s.Agent.Start(ctx, core.StartRequest{
 		FrontID:        s.Front,
 		UserID:         userID,
 		ConversationID: conversationID,
-		SystemPrompt:   s.SystemPrompt,
+		SystemPrompt:   prompt,
 		Text:           text,
 	})
 	if err != nil {
@@ -147,6 +161,10 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 		return Turn{}, fmt.Errorf("start session: %w", err)
 	}
 
+	// версия канона нужна, чтобы потом объяснить, по каким данным шёл этот ответ
+	if err := s.Store.SaveSessionProfile(ctx, session.ID, s.CharacterID, version); err != nil {
+		s.Log.Warn("session profile is not recorded", "session_id", session.ID, "error", err)
+	}
 	buf := newBuffer(s.BufferSize)
 	s.mu.Lock()
 	if s.sessions == nil {
@@ -179,17 +197,18 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 	}
 	page := Page{ConversationID: conversationID, Messages: make([]Message, 0, len(messages)), NextCursor: next}
 	for _, stored := range messages {
-		var text strings.Builder
-		for _, part := range stored.Message.Parts {
-			text.WriteString(part.Text)
+		// системный промпт и вызовы инструментов клиенту не показываются
+		if stored.Message.Role != core.RoleUser && stored.Message.Role != core.RoleAssistant {
+			continue
 		}
-		if text.Len() == 0 {
+		text := textOf(stored.Message)
+		if text == "" {
 			continue
 		}
 		page.Messages = append(page.Messages, Message{
 			Seq:  stored.Seq,
 			Role: string(stored.Message.Role),
-			Text: text.String(),
+			Text: text,
 		})
 	}
 	return page, nil
@@ -214,6 +233,42 @@ func (s *Service) State(ctx context.Context, userID, conversationID string) (Sta
 	state.SessionID = session.ID
 	state.Status = string(session.Status)
 	return state, nil
+}
+
+// отдаёт первую реплику канона: в пустом диалоге она появляется один раз.
+func (s *Service) Opening(ctx context.Context, userID, conversationID string) (Message, error) {
+	if userID == "" || conversationID == "" {
+		return Message{}, fmt.Errorf("%w: user and conversation are required", ErrValidation)
+	}
+	if s.Prompts == nil {
+		return Message{}, ErrNotFound
+	}
+	if err := s.Store.CreateConversation(ctx, core.Conversation{ID: conversationID, UserID: userID}); err != nil {
+		if errors.Is(err, store.ErrConversationOwned) {
+			return Message{}, fmt.Errorf("%w: conversation belongs to another user", ErrNotFound)
+		}
+		return Message{}, fmt.Errorf("create conversation: %w", err)
+	}
+	text, err := s.Prompts.Opening(ctx)
+	if err != nil {
+		return Message{}, fmt.Errorf("load opening: %w", err)
+	}
+	stored, err := s.Store.EnsureOpening(ctx, conversationID, text)
+	if err != nil {
+		return Message{}, fmt.Errorf("write opening: %w", err)
+	}
+	return Message{Seq: stored.Seq, Role: string(stored.Message.Role), Text: textOf(stored.Message)}, nil
+}
+
+func (s *Service) prompt(ctx context.Context) (string, int, error) {
+	if s.Prompts == nil {
+		return "", 0, nil
+	}
+	text, version, err := s.Prompts.Prompt(ctx)
+	if err != nil {
+		return "", 0, fmt.Errorf("build prompt: %w", err)
+	}
+	return text, version, nil
 }
 
 func (s *Service) own(ctx context.Context, userID, conversationID string) error {
@@ -295,6 +350,19 @@ func (s *Service) drain(sessionID string, buf *buffer, events <-chan core.Event)
 	})
 }
 
+// забывает буферы диалога: после сброса старые сессии не должны отдавать поток.
+func (s *Service) Forget(conversationID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for sessionID, rec := range s.sessions {
+		if rec.conversationID != conversationID {
+			continue
+		}
+		rec.buf.close()
+		delete(s.sessions, sessionID)
+	}
+}
+
 func (s *Service) record(sessionID string) (*record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -307,4 +375,13 @@ func (s *Service) retention() time.Duration {
 		return Retention
 	}
 	return s.Retention
+}
+
+// склеивает текстовые части реплики: вызовы инструментов клиенту не показываются.
+func textOf(message core.Message) string {
+	var text strings.Builder
+	for _, part := range message.Parts {
+		text.WriteString(part.Text)
+	}
+	return text.String()
 }

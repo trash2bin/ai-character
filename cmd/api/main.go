@@ -49,10 +49,14 @@ func run() error {
 	}
 	defer pool.Close()
 	log.Info("database ready", "max_conns", cfg.DB.MaxConns, "min_conns", cfg.DB.MinConns)
+	log.Info("admin tools", "enabled", cfg.Admin)
 
 	built, err := app.New(app.Deps{Config: cfg, Pool: pool, Log: log})
 	if err != nil {
 		return err
+	}
+	if _, err := built.Character.Card(ctx); err != nil {
+		log.Warn("character canon is not loaded", "character", cfg.Character.ID, "hint", "make seed-character")
 	}
 	signer, err := auth.NewSigner(cfg.Auth.CookieName, []byte(cfg.Auth.SignKey.Value()), cfg.Auth.TTL)
 	if err != nil {
@@ -69,15 +73,17 @@ func run() error {
 
 	inFlight := &httpapi.InFlight{}
 	srv := newServer(cfg.HTTP, ctx, httpapi.Routes(httpapi.Deps{
-		Log:          log,
-		Ready:        pool,
-		ReadyTimeout: cfg.HTTP.ReadyTimeout,
-		BodyLimit:    cfg.HTTP.BodyLimit,
-		Identity:     &httpapi.Identity{Signer: signer, Users: built.Store},
-		Chat:         built.Chat,
-		Admin:        cfg.Admin,
-		Static:       assets,
-		InFlight:     inFlight,
+		Log:           log,
+		Ready:         pool,
+		ReadyTimeout:  cfg.HTTP.ReadyTimeout,
+		BodyLimit:     cfg.HTTP.BodyLimit,
+		Identity:      &httpapi.Identity{Signer: signer, Users: built.Store},
+		Chat:          built.Chat,
+		Character:     built.Character,
+		Conversations: built.Store,
+		Admin:         cfg.Admin,
+		Static:        assets,
+		InFlight:      inFlight,
 	}))
 
 	errs := make(chan error, 1)

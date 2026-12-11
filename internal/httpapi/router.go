@@ -22,6 +22,10 @@ type Deps struct {
 	Identity *Identity
 	// Chat необязателен: без него маршрутов чата нет.
 	Chat Chat
+	// Character необязателен: без него карточки персонажа нет.
+	Character Character
+	// Conversations нужен сбросу диалога в приёмке.
+	Conversations Conversations
 	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
 	Admin bool
 	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
@@ -34,6 +38,7 @@ func Routes(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", liveness())
 	mux.Handle("GET /readyz", readiness(d))
+	mux.Handle("GET /api/config", d.clientConfig())
 
 	api := &router{log: d.Log, mux: http.NewServeMux()}
 	var apiHandler http.Handler = api
@@ -42,15 +47,19 @@ func Routes(d Deps) http.Handler {
 		identity.Log = d.Log
 		apiHandler = identity.with(api)
 	}
+	if d.Character != nil {
+		api.mux.Handle("GET /api/character", d.characterCard())
+	}
 	if d.Chat != nil {
 		api.mux.Handle("GET /api/conversations/{id}", d.conversationState())
 		api.mux.Handle("GET /api/conversations/{id}/messages", d.conversationMessages())
 		api.mux.Handle("POST /api/conversations/{id}/messages", d.sendMessage())
+		api.mux.Handle("POST /api/conversations/{id}/opening", d.openConversation())
 		api.mux.Handle("GET /api/sessions/{id}/events", d.sessionEvents())
 		api.mux.Handle("POST /api/sessions/{id}/cancel", d.cancelSession())
 	}
 	if d.Admin {
-		adminRoutes(api.mux)
+		d.adminRoutes(api.mux)
 	}
 	if d.Static != nil {
 		mux.Handle("/", staticHandler(d.Static))

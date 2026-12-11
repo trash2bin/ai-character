@@ -13,8 +13,8 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
 
 .PHONY: run
-run: ## запустить API локально
-	$(GO) run ./cmd/api
+run: ## запустить API локально, окружение из .env
+	@set -a; [ -f .env ] && . ./.env; set +a; $(GO) run ./cmd/api
 
 .PHONY: build
 build: web-build ## собрать клиент и бинарь в bin/api
@@ -40,6 +40,11 @@ web-dev: ## dev-сервер клиента с прокси /api на API
 web-build: ## собрать клиент в web/dist для вшивания в бинарь
 	cd web && $(NPM) run build
 
+.PHONY: env-check
+env-check: ## показать, какие переменные видит API из .env
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+		printf '%s\n' "ADMIN_MODE=$${ADMIN_MODE:-<не задан>}" "DATABASE_URL=$${DATABASE_URL:-<не задан>}"
+
 .PHONY: test-integration
 test-integration: ## тесты вместе с базой из TEST_DATABASE_URL
 	TEST_DATABASE_URL='$(DB)' $(GO) test -race -count=1 $(PKG)
@@ -59,6 +64,10 @@ migrate-down: ## откатить миграции
 .PHONY: migrate-status
 migrate-status: ## состояние миграций
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate status
+
+.PHONY: seed-character
+seed-character: ## загрузить канон персонажа из docs/seed
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/seed
 
 .PHONY: cover
 cover: ## покрытие в cover.out

@@ -7,7 +7,7 @@
 | файл | capability | таблицы и поля |
 |---|---|---|
 | `city.yaml` | city-profile | город (`slug`, `name`, `country`, `timezone`, `language`), районы, места (`slug`, `district`, `kind`, `name`), источники (`slug`, `level`, `kind`, `language`, `url`, `active`) |
-| `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения, друзья (`slug`, `name`, `role`, `relation`, `warmth`) |
+| `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `greeting`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения и пределы общения, друзья (`slug`, `name`, `kind`, `role`, `relation`, `warmth`, `met`) |
 | `life.yaml` | character-life | арки (`slug`, `title`, `summary`, `active`), события (`slug`, `arc`, `type`, `text`, `place`, `news_ref`, `friends`, `mood_impact`, `tell_user`, `chance_per_hour`, `min_gap_hours`, `active`) |
 | `topics.yaml` | adaptation | темы (`slug`, `label`, `synonyms`, `default_weight`) |
 
@@ -16,7 +16,7 @@
 ## Черновик против канона
 
 - Черновик: всё в этой папке. Шансы, интервалы и дельты настроения прикидочные, их калибруют на стенде.
-- Канон: строки в базе после `make seed-city`, `make seed-character`, `make seed-life`. На них ссылаются события, новости и журнал настроения.
+- Канон: строки в базе после `make seed-character` (и позже `seed-city`, `seed-life`). На них ссылаются события, новости и журнал настроения.
 - `text` события это то, что персонаж отправляет в чат от первого лица. После наступления события текст не правится, иначе прошлое начнёт расходиться с журналом.
 
 ## Что проверить на стенде
@@ -26,6 +26,13 @@
 - Тайминги: пара `chance_per_hour` и `min_gap_hours` даёт разное число публикаций в сутки, смотреть по журналу слотов и лимиту публикаций за догон.
 - Шкала настроения: спека говорит «допустимый диапазон», но не называет его. Здесь взято 0..1, базовая линия 0.57 / 0.44 / 0.26, дельты не больше 0.15.
 - `news_ref` пустой у всех событий: новость появляется в рантайме, в сиде её ещё нет, ссылка ставится из админки.
+
+## Что важно в character.yaml
+
+- `greeting` — первая реплика, которой персонаж открывает пустой диалог. Она приходит из канона, модель её не сочиняет; правка в базе меняет приветствие без пересборки.
+- `kind` у друга — перечисление (`colleague`, `friend`, `neighbour`, `family`, `mentor`), а `relation` — текст для карточки. По `kind` события фильтруют друзей, по `relation` их читает человек.
+- `temperament.adaptation_defaults` вложены в `temperament`, а не лежат рядом: это черта характера, из неё адаптация читает пределы.
+- Строки списков, где есть двоеточие, берутся в кавычки: иначе YAML читает их как отображение.
 
 ## Открытые вопросы к спеке
 

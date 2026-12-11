@@ -1,0 +1,148 @@
+// Сборка системного промпта из блоков фиксированного порядка с усечением по объявленному приоритету.
+package character
+
+import (
+	"embed"
+	"fmt"
+	"strings"
+	"text/template"
+)
+
+//go:embed prompts/*.tmpl
+var prompts embed.FS
+
+const blockSeparator = "\n\n"
+
+// порядок блоков в промпте и порядок их усечения — контракт, а не настройка.
+var (
+	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "topics", "news", "notes"}
+	truncateOrder = []string{"news", "notes", "facts", "topics", "city", "mood"}
+	untouchable   = map[string]bool{"boundaries": true, "profile": true}
+)
+
+// всё, что попадает в контекст: отсутствующие данные дают пустой блок.
+type Context struct {
+	Profile    Profile
+	Friends    []Friend
+	Mood       string
+	City       string
+	Facts      []string
+	FactsTotal int
+	Topics     []Topic
+	News       []string
+	Notes      []string
+}
+
+type profileBlock struct {
+	Profile
+	Friends []Friend
+}
+
+type factsBlock struct {
+	Total int
+	Facts []string
+}
+
+type topicsBlock struct {
+	Labels []string
+}
+
+func (c Context) blocks() (map[string]string, error) {
+	active := make([]Friend, 0, len(c.Friends))
+	for _, friend := range c.Friends {
+		if !friend.Archived {
+			active = append(active, friend)
+		}
+	}
+	labels := make([]string, 0, len(c.Topics))
+	for _, topic := range c.Topics {
+		labels = append(labels, topic.Label)
+	}
+	data := map[string]any{
+		"boundaries": struct{}{},
+		"profile":    profileBlock{Profile: c.Profile, Friends: active},
+	}
+	// блок без данных не попадает в промпт вовсе: пустой заголовок ничего не сообщает
+	if c.Mood != "" {
+		data["mood"] = map[string]string{"Label": c.Mood}
+	}
+	if c.City != "" {
+		data["city"] = c.City
+	}
+	if len(c.Facts) > 0 {
+		data["facts"] = factsBlock{Total: c.FactsTotal, Facts: c.Facts}
+	}
+	if len(labels) > 0 {
+		data["topics"] = topicsBlock{Labels: labels}
+	}
+	if len(c.News) > 0 {
+		data["news"] = map[string][]string{"News": c.News}
+	}
+	if len(c.Notes) > 0 {
+		data["notes"] = map[string][]string{"Notes": c.Notes}
+	}
+	blocks := make(map[string]string, len(blockOrder))
+	for _, name := range blockOrder {
+		value, ok := data[name]
+		if !ok {
+			continue
+		}
+		rendered, err := render(name, value)
+		if err != nil {
+			return nil, err
+		}
+		blocks[name] = rendered
+	}
+	return blocks, nil
+}
+
+func render(name string, data any) (string, error) {
+	text, err := prompts.ReadFile("prompts/" + name + ".tmpl")
+	if err != nil {
+		return "", fmt.Errorf("read template %s: %w", name, err)
+	}
+	tmpl, err := template.New(name).Funcs(template.FuncMap{"join": strings.Join}).Parse(string(text))
+	if err != nil {
+		return "", fmt.Errorf("parse template %s: %w", name, err)
+	}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, data); err != nil {
+		return "", fmt.Errorf("render template %s: %w", name, err)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// одинаковые данные дают одинаковый промпт; лимит меньше нуля означает «без ограничения».
+func Build(c Context, limit int) (string, error) {
+	blocks, err := c.blocks()
+	if err != nil {
+		return "", err
+	}
+	dropped := make(map[string]bool, len(truncateOrder))
+	for limit > 0 && len(join(blocks, dropped)) > limit {
+		shrunk := false
+		for _, name := range truncateOrder {
+			if dropped[name] || blocks[name] == "" || untouchable[name] {
+				continue
+			}
+			dropped[name] = true
+			shrunk = true
+			break
+		}
+		if !shrunk {
+			break
+		}
+	}
+	return join(blocks, dropped), nil
+}
+
+func join(blocks map[string]string, dropped map[string]bool) string {
+	parts := make([]string, 0, len(blockOrder))
+	for _, name := range blockOrder {
+		if dropped[name] || blocks[name] == "" {
+			continue
+		}
+		parts = append(parts, blocks[name])
+	}
+	return strings.Join(parts, blockSeparator)
+}

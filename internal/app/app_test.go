@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,10 +14,12 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/llm"
 
+	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
 	"github.com/trash2bin/ai-character/internal/jobs"
+	"github.com/trash2bin/ai-character/internal/seed"
 )
 
 func testConfig() config.Config {
@@ -35,7 +38,8 @@ func testConfig() config.Config {
 			MaxDuration:  time.Minute,
 			Thinking:     "medium",
 		},
-		Jobs: config.Jobs{MaxTurns: 2},
+		Jobs:      config.Jobs{MaxTurns: 2},
+		Character: config.Character{ID: "nina", PromptBytes: 12000},
 	}
 }
 
@@ -50,7 +54,25 @@ func newTestApp(t *testing.T, client llm.Client) *App {
 	if err != nil {
 		t.Fatalf("assemble app: %v", err)
 	}
+	// канон есть в каждом тесте: без него ход не собирает промпт
+	seedCanon(t, built)
 	return built
+}
+
+// читает черновик канона из репозитория и загружает его в базу теста.
+func seedCanon(t *testing.T, built *App) character.Snapshot {
+	t.Helper()
+	snapshot, err := seed.LoadCharacter(
+		filepath.Join("..", "..", "docs", "seed", "character.yaml"),
+		filepath.Join("..", "..", "docs", "seed", "topics.yaml"),
+	)
+	if err != nil {
+		t.Fatalf("load seed: %v", err)
+	}
+	if _, _, err := built.Store.SaveCharacter(context.Background(), snapshot); err != nil {
+		t.Fatalf("seed canon: %v", err)
+	}
+	return snapshot
 }
 
 func TestSessionRunsOnScriptedProvider(t *testing.T) {
@@ -218,8 +240,8 @@ func TestChatTurnSavesReplyBeforeGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load history: %v", err)
 	}
-	if len(history) != 1 || history[0].Role != core.RoleUser {
-		t.Fatalf("history while generating = %+v, want the user line only", history)
+	if lines := dialogMessages(history); len(lines) != 1 || lines[0].Role != core.RoleUser {
+		t.Fatalf("history while generating = %+v, want the user line only", lines)
 	}
 
 	close(model.release)
@@ -228,8 +250,8 @@ func TestChatTurnSavesReplyBeforeGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load history after the turn: %v", err)
 	}
-	if len(history) != 2 || history[1].Role != core.RoleAssistant {
-		t.Fatalf("history after the turn = %+v", history)
+	if lines := dialogMessages(history); len(lines) != 2 || lines[1].Role != core.RoleAssistant {
+		t.Fatalf("history after the turn = %+v", lines)
 	}
 }
 
@@ -246,8 +268,8 @@ func TestChatTurnKeepsReplyWhenProviderFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load history: %v", err)
 	}
-	if len(history) != 1 || history[0].Role != core.RoleUser {
-		t.Fatalf("history = %+v, want the reply kept", history)
+	if lines := dialogMessages(history); len(lines) != 1 || lines[0].Role != core.RoleUser {
+		t.Fatalf("history = %+v, want the reply kept", lines)
 	}
 }
 
@@ -263,6 +285,17 @@ func TestChatTurnIsRefusedWhileJobRuns(t *testing.T) {
 	if _, err := built.Chat.Send(context.Background(), "u-2", "c-busy", "привет"); err != nil {
 		t.Fatalf("send after the job: %v", err)
 	}
+}
+
+// оставляет реплики диалога: системный промпт в истории тоже лежит, но клиенту его не видно.
+func dialogMessages(history []core.Message) []core.Message {
+	lines := make([]core.Message, 0, len(history))
+	for _, message := range history {
+		if message.Role == core.RoleUser || message.Role == core.RoleAssistant {
+			lines = append(lines, message)
+		}
+	}
+	return lines
 }
 
 func waitForTurn(t *testing.T, built *App, sessionID string) {

@@ -1,0 +1,118 @@
+// Чтение канона и то, что от него нужно остальному приложению: промпт, карточка, первая реплика.
+package character
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// то, что нужно сборке контекста от хранилища.
+type Reader interface {
+	Character(ctx context.Context, id string) (Profile, error)
+	Friends(ctx context.Context, id string) ([]Friend, error)
+	Topics(ctx context.Context, id string) ([]Topic, error)
+	CurrentVersion(ctx context.Context, id string) (int, error)
+}
+
+// карточка персонажа для фронта: профиль, друзья и действующая версия.
+type Card struct {
+	Profile Profile  `json:"profile"`
+	Friends []Friend `json:"friends"`
+	Topics  []Topic  `json:"topics"`
+	Version int      `json:"version"`
+}
+
+// то, что нужно правке канона: снимок действующей версии и его сохранение.
+type Writer interface {
+	CurrentVersion(ctx context.Context, id string) (int, error)
+	LoadSnapshot(ctx context.Context, id string, version int) (Snapshot, error)
+	SaveCharacter(ctx context.Context, snapshot Snapshot) (int, bool, error)
+}
+
+type Composer struct {
+	Reader Reader
+	// Writer необязателен: без него правки канона из приёмки недоступны.
+	Writer Writer
+	ID     string
+	Limit  int
+}
+
+// правит приветствие в действующем снимке: изменение создаёт новую версию канона.
+func (c *Composer) SetGreeting(ctx context.Context, greeting string) (int, error) {
+	if c.Writer == nil {
+		return 0, ErrNotFound
+	}
+	text := strings.TrimSpace(greeting)
+	if text == "" {
+		return 0, fmt.Errorf("%w: greeting is required", ErrInvalid)
+	}
+	version, err := c.Writer.CurrentVersion(ctx, c.ID)
+	if err != nil {
+		return 0, err
+	}
+	snapshot, err := c.Writer.LoadSnapshot(ctx, c.ID, version)
+	if err != nil {
+		return 0, err
+	}
+	snapshot.Profile.Greeting = text
+	saved, _, err := c.Writer.SaveCharacter(ctx, snapshot)
+	if err != nil {
+		return 0, err
+	}
+	return saved, nil
+}
+
+// собирает промпт и сообщает версию канона, по которой он собран.
+func (c *Composer) Prompt(ctx context.Context) (string, int, error) {
+	snapshot, version, err := c.load(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	text, err := Build(Context{
+		Profile: snapshot.Profile,
+		Friends: snapshot.Friends,
+		Topics:  snapshot.Topics,
+	}, c.Limit)
+	if err != nil {
+		return "", 0, err
+	}
+	return text, version, nil
+}
+
+func (c *Composer) Card(ctx context.Context) (Card, error) {
+	snapshot, version, err := c.load(ctx)
+	if err != nil {
+		return Card{}, err
+	}
+	return Card{Profile: snapshot.Profile, Friends: snapshot.Friends, Topics: snapshot.Topics, Version: version}, nil
+}
+
+// первая реплика приходит из канона: модель её не сочиняет.
+func (c *Composer) Opening(ctx context.Context) (string, error) {
+	profile, err := c.Reader.Character(ctx, c.ID)
+	if err != nil {
+		return "", fmt.Errorf("load character: %w", err)
+	}
+	return profile.Greeting, nil
+}
+
+func (c *Composer) load(ctx context.Context) (Snapshot, int, error) {
+	profile, err := c.Reader.Character(ctx, c.ID)
+	if err != nil {
+		return Snapshot{}, 0, fmt.Errorf("load character: %w", err)
+	}
+	friends, err := c.Reader.Friends(ctx, c.ID)
+	if err != nil {
+		return Snapshot{}, 0, fmt.Errorf("load friends: %w", err)
+	}
+	topics, err := c.Reader.Topics(ctx, c.ID)
+	if err != nil {
+		return Snapshot{}, 0, fmt.Errorf("load topics: %w", err)
+	}
+	version, err := c.Reader.CurrentVersion(ctx, c.ID)
+	if err != nil {
+		return Snapshot{}, 0, fmt.Errorf("load version: %w", err)
+	}
+	return Snapshot{Profile: profile, Friends: friends, Topics: topics}, version, nil
+}

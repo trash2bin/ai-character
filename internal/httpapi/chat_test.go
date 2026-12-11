@@ -30,6 +30,15 @@ type fakeChat struct {
 	readErr   error
 }
 
+func (f *fakeChat) Forget(string) {}
+
+func (f *fakeChat) Opening(_ context.Context, _ string, conversationID string) (chat.Message, error) {
+	if f.readErr != nil {
+		return chat.Message{}, f.readErr
+	}
+	return chat.Message{Seq: 1, Role: "assistant", Text: "привет"}, nil
+}
+
 func (f *fakeChat) Send(_ context.Context, userID, conversationID, text string) (chat.Turn, error) {
 	if f.sendErr != nil {
 		return chat.Turn{}, f.sendErr

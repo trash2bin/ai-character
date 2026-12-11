@@ -1,0 +1,183 @@
+// Проверки сборки контекста: детерминизм, порядок блоков, усечение и отсутствие текстов в коде.
+package character
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+func sampleProfile() Profile {
+	return Profile{
+		ID:        "nina",
+		Name:      "Нина Ковалёва",
+		Age:       33,
+		Origin:    "Выборг",
+		Job:       "помощник киномеханика",
+		Biography: "Живёт в Петербурге.",
+		Greeting:  "Слушай, ты вовремя.",
+		Habits:    []string{"слушает копию перед сеансом"},
+		Interests: []string{"плёночное кино", "звук"},
+		Temperament: Temperament{
+			Baseline: Mood{Valence: 0.5, Energy: 0.4, Tension: 0.2},
+			Label:    "спокойная",
+			Limits: map[string]Limit{
+				"briefness":  {Default: 0.6, Min: 0.3, Max: 0.9},
+				"warmth":     {Default: 0.5, Min: 0.2, Max: 0.8},
+				"humor":      {Default: 0.4, Min: 0.1, Max: 0.6},
+				"initiative": {Default: 0.4, Min: 0.1, Max: 0.7},
+			},
+		},
+	}
+}
+
+func fullContext() Context {
+	return Context{
+		Profile: sampleProfile(),
+		Friends: []Friend{{
+			Slug: "marina", Name: "Марина Гусева", Kind: KindColleague,
+			Role: "старший киномеханик", Relation: "подруга", Warmth: 0.84, Met: "в аппаратной",
+		}},
+		Mood:       "скорее усталая",
+		City:       "Петербург, Петроградская сторона",
+		Facts:      []string{"работает по ночам"},
+		FactsTotal: 1,
+		Topics:     []Topic{{Slug: "cinema", Label: "Кино"}},
+		News:       []string{"на Невском открыли старый кинотеатр"},
+		Notes:      []string{"человек сегодня вернулся к разговору о работе"},
+	}
+}
+
+var blockMarkers = []string{
+	"Границы:",
+	"Тебя зовут",
+	"Сейчас ты",
+	"Где ты живёшь",
+	"Что ты знаешь о человеке",
+	"О чём тебе интересно",
+	"Новости города",
+	"Заметки к разговору",
+}
+
+func TestBuildIsDeterministic(t *testing.T) {
+	first, err := Build(fullContext(), 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	second, err := Build(fullContext(), 0)
+	if err != nil {
+		t.Fatalf("build again: %v", err)
+	}
+	if first != second {
+		t.Fatal("the same data produced different prompts")
+	}
+}
+
+func TestBuildKeepsBlockOrder(t *testing.T) {
+	prompt, err := Build(fullContext(), 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	position := -1
+	for _, marker := range blockMarkers {
+		at := strings.Index(prompt, marker)
+		if at < 0 {
+			t.Fatalf("block %q is missing", marker)
+		}
+		if at <= position {
+			t.Fatalf("block %q is out of order", marker)
+		}
+		position = at
+	}
+}
+
+func TestBuildSkipsEmptyBlocks(t *testing.T) {
+	prompt, err := Build(Context{Profile: sampleProfile()}, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	for _, marker := range []string{"Новости города", "Заметки к разговору", "Где ты живёшь"} {
+		if strings.Contains(prompt, marker) {
+			t.Fatalf("empty block %q is in the prompt", marker)
+		}
+	}
+}
+
+func TestBuildTruncatesFromTheEnd(t *testing.T) {
+	context := fullContext()
+	context.Notes = []string{strings.Repeat("заметка ", 400)}
+	context.News = []string{strings.Repeat("новость ", 400)}
+	context.Facts = []string{strings.Repeat("факт ", 400)}
+	unlimited, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	limit := len(unlimited) / 2
+	prompt, err := Build(context, limit)
+	if err != nil {
+		t.Fatalf("build with limit: %v", err)
+	}
+	if len(prompt) > limit {
+		t.Fatalf("prompt is %d bytes, limit is %d", len(prompt), limit)
+	}
+	if strings.Contains(prompt, "Заметки к разговору") {
+		t.Fatal("notes were kept while the limit was exceeded")
+	}
+	for _, marker := range []string{"Границы:", "Тебя зовут"} {
+		if !strings.Contains(prompt, marker) {
+			t.Fatalf("block %q was cut", marker)
+		}
+	}
+}
+
+func TestBuildNeverCutsProfileAndBoundaries(t *testing.T) {
+	context := fullContext()
+	context.Facts = []string{strings.Repeat("факт ", 2000)}
+	prompt, err := Build(context, 10)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	for _, marker := range []string{"Границы:", "Тебя зовут", "Нина Ковалёва", "Живёт в Петербурге."} {
+		if !strings.Contains(prompt, marker) {
+			t.Fatalf("block part %q was cut by the limit", marker)
+		}
+	}
+}
+
+// текст для модели живёт в шаблонах, а не в коде.
+func TestCodeHasNoPromptText(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read package: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), entry.Name(), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", entry.Name(), err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING || !hasCyrillic(literal.Value) {
+				return true
+			}
+			t.Errorf("%s:%d: строка для модели написана в коде: %s", entry.Name(), literal.Pos(), literal.Value)
+			return true
+		})
+	}
+}
+
+func hasCyrillic(value string) bool {
+	for _, r := range value {
+		if unicode.Is(unicode.Cyrillic, r) {
+			return true
+		}
+	}
+	return false
+}

@@ -78,6 +78,14 @@ func (f *fakeStore) LatestSession(_ context.Context, _ string) (core.SessionStat
 	return f.latest, nil
 }
 
+func (f *fakeStore) SaveSessionProfile(_ context.Context, _ string, _ string, _ int) error {
+	return nil
+}
+
+func (f *fakeStore) EnsureOpening(_ context.Context, _ string, text string) (StoredMessage, error) {
+	return StoredMessage{Seq: 1, Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: text}}}}, nil
+}
+
 func (f *fakeStore) CreateConversation(_ context.Context, conversation core.Conversation) error {
 	if f.createErr != nil {
 		return f.createErr

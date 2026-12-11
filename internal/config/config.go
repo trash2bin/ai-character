@@ -33,6 +33,7 @@ type Config struct {
 	Compaction Compaction
 	Budget     Budget
 	Jobs       Jobs
+	Character  Character
 	// инструменты приёмки обслуживаются только при включённом флаге
 	Admin bool
 }
@@ -79,6 +80,12 @@ type Budget struct {
 // бюджет вложенного прогона: туров мало, потому что задача структурная.
 type Jobs struct {
 	MaxTurns int
+}
+
+// канон персонажа и предел объёма системного промпта.
+type Character struct {
+	ID          string
+	PromptBytes int
 }
 
 type Compaction struct {
@@ -147,6 +154,10 @@ func Load(lookup Lookup) (Config, error) {
 		Jobs: Jobs{
 			MaxTurns: r.integer("JOB_MAX_TURNS", 4),
 		},
+		Character: Character{
+			ID:          r.str("CHARACTER_ID", "nina"),
+			PromptBytes: r.integer("PROMPT_MAX_BYTES", 12000),
+		},
 		Admin: r.boolean("ADMIN_MODE", false),
 		Budget: Budget{
 			MaxTurns:     r.integer("BUDGET_MAX_TURNS", 20),
@@ -178,6 +189,8 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Budget.MaxCostUSD > 0, "BUDGET_MAX_COST_USD must be positive")
 	r.check(cfg.Budget.MaxDuration > 0, "BUDGET_MAX_DURATION must be positive")
 	r.check(cfg.Jobs.MaxTurns > 0, "JOB_MAX_TURNS must be positive")
+	r.check(cfg.Character.ID != "", "CHARACTER_ID must not be empty")
+	r.check(cfg.Character.PromptBytes > 0, "PROMPT_MAX_BYTES must be positive")
 	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")

@@ -5,8 +5,98 @@
 package sqlcdb
 
 import (
+	"database/sql/driver"
+	"fmt"
+
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type FriendKind string
+
+const (
+	FriendKindColleague FriendKind = "colleague"
+	FriendKindFriend    FriendKind = "friend"
+	FriendKindNeighbour FriendKind = "neighbour"
+	FriendKindFamily    FriendKind = "family"
+	FriendKindMentor    FriendKind = "mentor"
+)
+
+func (e *FriendKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = FriendKind(s)
+	case string:
+		*e = FriendKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for FriendKind: %T", src)
+	}
+	return nil
+}
+
+type NullFriendKind struct {
+	FriendKind FriendKind
+	Valid      bool // Valid is true if FriendKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullFriendKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.FriendKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.FriendKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullFriendKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.FriendKind), nil
+}
+
+type Character struct {
+	ID           string
+	Name         string
+	Age          int32
+	Origin       string
+	Job          string
+	Biography    string
+	Habits       []byte
+	Interests    []byte
+	SpeechQuirks []byte
+	Greeting     string
+	Temperament  []byte
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type CharacterFriend struct {
+	CharacterID string
+	Slug        string
+	Name        string
+	Age         int32
+	Kind        FriendKind
+	Role        string
+	Relation    string
+	Warmth      float64
+	Met         string
+	Archived    bool
+}
+
+type CharacterTopic struct {
+	CharacterID string
+	Slug        string
+	Label       string
+	Synonyms    []byte
+}
+
+type CharacterVersion struct {
+	CharacterID string
+	Version     int32
+	Snapshot    []byte
+	CreatedAt   pgtype.Timestamptz
+}
 
 type Conversation struct {
 	ID            string
@@ -37,6 +127,13 @@ type Session struct {
 	CommitSeq      int64
 	UpdatedAtUnix  int64
 	State          []byte
+}
+
+type SessionProfile struct {
+	SessionID   string
+	CharacterID string
+	Version     int32
+	CreatedAt   pgtype.Timestamptz
 }
 
 type SessionResult struct {

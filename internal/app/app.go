@@ -13,6 +13,7 @@ import (
 	agenttools "github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/ai-character/internal/busy"
+	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
@@ -38,10 +39,11 @@ type Deps struct {
 }
 
 type App struct {
-	Service *agent.Service
-	Jobs    *jobs.Runner
-	Chat    *chat.Service
-	Store   *pgstore.Store
+	Service   *agent.Service
+	Jobs      *jobs.Runner
+	Chat      *chat.Service
+	Store     *pgstore.Store
+	Character *character.Composer
 }
 
 func New(deps Deps) (*App, error) {
@@ -97,18 +99,26 @@ func New(deps Deps) (*App, error) {
 	if err := jobService.RegisterFront(FrontID); err != nil {
 		return nil, fmt.Errorf("app: register job front: %w", err)
 	}
+	composer := &character.Composer{
+		Reader: storage,
+		Writer: storage,
+		ID:     deps.Config.Character.ID,
+		Limit:  deps.Config.Character.PromptBytes,
+	}
 	busySet := busy.New()
 	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
 	turns := &chat.Service{
-		Agent:      service,
-		Store:      storage,
-		Busy:       busySet,
-		Log:        deps.Log,
-		Front:      FrontID,
-		BufferSize: chat.BufferSize,
-		Retention:  chat.Retention,
+		Agent:       service,
+		Store:       storage,
+		Busy:        busySet,
+		Log:         deps.Log,
+		Front:       FrontID,
+		Prompts:     composer,
+		CharacterID: deps.Config.Character.ID,
+		BufferSize:  chat.BufferSize,
+		Retention:   chat.Retention,
 	}
-	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage}, nil
+	return &App{Service: service, Jobs: runner, Chat: turns, Store: storage, Character: composer}, nil
 }
 
 func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Router, error) {
