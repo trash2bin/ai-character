@@ -13,6 +13,8 @@ type fakeCanon struct{}
 func (fakeCanon) Character(context.Context, string) (Profile, error) { return sampleProfile(), nil }
 func (fakeCanon) Friends(context.Context, string) ([]Friend, error)  { return nil, nil }
 func (fakeCanon) Topics(context.Context, string) ([]Topic, error)    { return nil, nil }
+func (fakeCanon) Rules(context.Context, string) ([]Rule, error)      { return nil, nil }
+func (fakeCanon) AllRules(context.Context, string) ([]Rule, error)   { return nil, nil }
 func (fakeCanon) CurrentVersion(context.Context, string) (int, error) {
 	return 1, nil
 }

@@ -41,6 +41,21 @@ func (q *Queries) CurrentVersion(ctx context.Context, characterID string) (int32
 	return version, err
 }
 
+const deleteRulesNotIn = `-- name: DeleteRulesNotIn :exec
+delete from character_rules
+where character_id = $1 and slug <> all ($2::text[])
+`
+
+type DeleteRulesNotInParams struct {
+	CharacterID string
+	Slugs       []string
+}
+
+func (q *Queries) DeleteRulesNotIn(ctx context.Context, arg DeleteRulesNotInParams) error {
+	_, err := q.db.Exec(ctx, deleteRulesNotIn, arg.CharacterID, arg.Slugs)
+	return err
+}
+
 const insertVersion = `-- name: InsertVersion :exec
 insert into character_versions (character_id, version, snapshot)
 values ($1, $2, $3)
@@ -106,6 +121,45 @@ func (q *Queries) ListActiveFriends(ctx context.Context, characterID string) ([]
 	return items, nil
 }
 
+const listAllRules = `-- name: ListAllRules :many
+select slug, text, enabled, position
+from character_rules
+where character_id = $1
+order by position, slug
+`
+
+type ListAllRulesRow struct {
+	Slug     string
+	Text     string
+	Enabled  bool
+	Position int32
+}
+
+func (q *Queries) ListAllRules(ctx context.Context, characterID string) ([]ListAllRulesRow, error) {
+	rows, err := q.db.Query(ctx, listAllRules, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllRulesRow
+	for rows.Next() {
+		var i ListAllRulesRow
+		if err := rows.Scan(
+			&i.Slug,
+			&i.Text,
+			&i.Enabled,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFriends = `-- name: ListFriends :many
 select slug, name, age, kind, role, relation, warmth, met, archived
 from character_friends
@@ -144,6 +198,45 @@ func (q *Queries) ListFriends(ctx context.Context, characterID string) ([]ListFr
 			&i.Warmth,
 			&i.Met,
 			&i.Archived,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRules = `-- name: ListRules :many
+select slug, text, enabled, position
+from character_rules
+where character_id = $1 and enabled
+order by position, slug
+`
+
+type ListRulesRow struct {
+	Slug     string
+	Text     string
+	Enabled  bool
+	Position int32
+}
+
+func (q *Queries) ListRules(ctx context.Context, characterID string) ([]ListRulesRow, error) {
+	rows, err := q.db.Query(ctx, listRules, characterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRulesRow
+	for rows.Next() {
+		var i ListRulesRow
+		if err := rows.Scan(
+			&i.Slug,
+			&i.Text,
+			&i.Enabled,
+			&i.Position,
 		); err != nil {
 			return nil, err
 		}
@@ -360,6 +453,35 @@ func (q *Queries) UpsertFriend(ctx context.Context, arg UpsertFriendParams) erro
 		arg.Relation,
 		arg.Warmth,
 		arg.Met,
+	)
+	return err
+}
+
+const upsertRule = `-- name: UpsertRule :exec
+insert into character_rules (character_id, slug, text, enabled, position)
+values ($1, $2, $3, $4, $5)
+on conflict (character_id, slug) do update set
+    text       = excluded.text,
+    enabled    = excluded.enabled,
+    position   = excluded.position,
+    updated_at = now()
+`
+
+type UpsertRuleParams struct {
+	CharacterID string
+	Slug        string
+	Text        string
+	Enabled     bool
+	Position    int32
+}
+
+func (q *Queries) UpsertRule(ctx context.Context, arg UpsertRuleParams) error {
+	_, err := q.db.Exec(ctx, upsertRule,
+		arg.CharacterID,
+		arg.Slug,
+		arg.Text,
+		arg.Enabled,
+		arg.Position,
 	)
 	return err
 }

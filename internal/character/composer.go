@@ -13,6 +13,8 @@ type Reader interface {
 	Character(ctx context.Context, id string) (Profile, error)
 	Friends(ctx context.Context, id string) ([]Friend, error)
 	Topics(ctx context.Context, id string) ([]Topic, error)
+	Rules(ctx context.Context, id string) ([]Rule, error)
+	AllRules(ctx context.Context, id string) ([]Rule, error)
 	CurrentVersion(ctx context.Context, id string) (int, error)
 }
 
@@ -89,6 +91,50 @@ func (c *Composer) SetGreeting(ctx context.Context, greeting string) (int, error
 	return saved, nil
 }
 
+// правила для приёмки: отключённые тоже, иначе их нечем включить обратно.
+func (c *Composer) Rules(ctx context.Context) ([]Rule, error) {
+	return c.Reader.AllRules(ctx, c.ID)
+}
+
+// замена списка правил: порядок задаётся позицией, правило без имени получает номер.
+func (c *Composer) SetRules(ctx context.Context, rules []Rule) (int, error) {
+	if c.Writer == nil {
+		return 0, ErrNotFound
+	}
+	version, err := c.Writer.CurrentVersion(ctx, c.ID)
+	if err != nil {
+		return 0, err
+	}
+	snapshot, err := c.Writer.LoadSnapshot(ctx, c.ID, version)
+	if err != nil {
+		return 0, err
+	}
+	snapshot.Rules = normalizeRules(rules)
+	saved, _, err := c.Writer.SaveCharacter(ctx, snapshot)
+	if err != nil {
+		return 0, err
+	}
+	return saved, nil
+}
+
+func normalizeRules(rules []Rule) []Rule {
+	normalized := make([]Rule, 0, len(rules))
+	for _, rule := range rules {
+		text := strings.TrimSpace(rule.Text)
+		if text == "" {
+			continue
+		}
+		slug := strings.TrimSpace(rule.Slug)
+		if slug == "" {
+			slug = fmt.Sprintf("rule-%d", len(normalized)+1)
+		}
+		normalized = append(normalized, Rule{
+			Slug: slug, Text: text, Enabled: rule.Enabled, Position: len(normalized) + 1,
+		})
+	}
+	return normalized
+}
+
 // собирает промпт и сообщает версию канона, по которой он собран.
 func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, int, error) {
 	snapshot, version, err := c.load(ctx)
@@ -99,6 +145,7 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 		Profile: snapshot.Profile,
 		Friends: snapshot.Friends,
 		Topics:  snapshot.Topics,
+		Rules:   snapshot.EnabledRules(),
 	}
 	if c.Mood != nil {
 		// без строки настроения разговор продолжается: блок необязателен, как и остальные
@@ -162,9 +209,13 @@ func (c *Composer) load(ctx context.Context) (Snapshot, int, error) {
 	if err != nil {
 		return Snapshot{}, 0, fmt.Errorf("load topics: %w", err)
 	}
+	rules, err := c.Reader.Rules(ctx, c.ID)
+	if err != nil {
+		return Snapshot{}, 0, fmt.Errorf("load rules: %w", err)
+	}
 	version, err := c.Reader.CurrentVersion(ctx, c.ID)
 	if err != nil {
 		return Snapshot{}, 0, fmt.Errorf("load version: %w", err)
 	}
-	return Snapshot{Profile: profile, Friends: friends, Topics: topics}, version, nil
+	return Snapshot{Profile: profile, Friends: friends, Topics: topics, Rules: rules}, version, nil
 }

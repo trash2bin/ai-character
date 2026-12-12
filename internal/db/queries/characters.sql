@@ -85,3 +85,28 @@ on conflict (session_id) do nothing;
 select version
 from session_profiles
 where session_id = $1;
+
+-- name: ListRules :many
+select slug, text, enabled, position
+from character_rules
+where character_id = $1 and enabled
+order by position, slug;
+
+-- name: ListAllRules :many
+select slug, text, enabled, position
+from character_rules
+where character_id = $1
+order by position, slug;
+
+-- name: UpsertRule :exec
+insert into character_rules (character_id, slug, text, enabled, position)
+values ($1, $2, $3, $4, $5)
+on conflict (character_id, slug) do update set
+    text       = excluded.text,
+    enabled    = excluded.enabled,
+    position   = excluded.position,
+    updated_at = now();
+
+-- name: DeleteRulesNotIn :exec
+delete from character_rules
+where character_id = $1 and slug <> all (sqlc.arg(slugs)::text[]);

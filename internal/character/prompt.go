@@ -15,9 +15,9 @@ const blockSeparator = "\n\n"
 
 // порядок блоков в промпте и порядок их усечения — контракт, а не настройка.
 var (
-	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "topics", "news", "notes"}
+	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "topics", "news", "notes", "rules"}
 	truncateOrder = []string{"news", "notes", "facts", "topics", "city", "mood"}
-	untouchable   = map[string]bool{"boundaries": true, "profile": true}
+	untouchable   = map[string]bool{"boundaries": true, "profile": true, "rules": true}
 )
 
 // всё, что попадает в контекст: отсутствующие данные дают пустой блок.
@@ -31,6 +31,7 @@ type Context struct {
 	Topics     []Topic
 	News       []string
 	Notes      []string
+	Rules      []string
 }
 
 type profileBlock struct {
@@ -87,6 +88,10 @@ func (c Context) blocks() (map[string]string, error) {
 	if len(c.Notes) > 0 {
 		data["notes"] = map[string][]string{"Notes": c.Notes}
 	}
+	// правила читаются последними: так они держатся лучше всего
+	if len(c.Rules) > 0 {
+		data["rules"] = map[string][]string{"Rules": c.Rules}
+	}
 	blocks := make(map[string]string, len(blockOrder))
 	for _, name := range blockOrder {
 		value, ok := data[name]
@@ -102,12 +107,26 @@ func (c Context) blocks() (map[string]string, error) {
 	return blocks, nil
 }
 
+// выбор формы слова по числу: сами слова приходят из шаблона, логика остаётся здесь.
+func plural(n int, one, few, many string) string {
+	if n%100 >= 11 && n%100 <= 14 {
+		return many
+	}
+	switch n % 10 {
+	case 1:
+		return one
+	case 2, 3, 4:
+		return few
+	}
+	return many
+}
+
 func render(name string, data any) (string, error) {
 	text, err := prompts.ReadFile("prompts/" + name + ".tmpl")
 	if err != nil {
 		return "", fmt.Errorf("read template %s: %w", name, err)
 	}
-	tmpl, err := template.New(name).Funcs(template.FuncMap{"join": strings.Join}).Parse(string(text))
+	tmpl, err := template.New(name).Funcs(template.FuncMap{"join": strings.Join, "plural": plural}).Parse(string(text))
 	if err != nil {
 		return "", fmt.Errorf("parse template %s: %w", name, err)
 	}

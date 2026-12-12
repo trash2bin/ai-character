@@ -177,6 +177,25 @@ export function saveGreeting(greeting: string): Promise<{ version: number }> {
   });
 }
 
+export type CharacterRule = {
+  slug: string;
+  text: string;
+  enabled: boolean;
+  position: number;
+};
+
+// правила поведения: их правят в приёмке, промпт собирается из них
+export function loadRules(): Promise<{ rules: CharacterRule[] }> {
+  return call<{ rules: CharacterRule[] }>('/api/admin/character/rules');
+}
+
+export function saveRules(rules: { slug?: string; text: string; enabled: boolean }[]): Promise<{ version: number }> {
+  return call<{ version: number }>('/api/admin/character/rules', {
+    method: 'PUT',
+    body: JSON.stringify({ rules }),
+  });
+}
+
 // сброс диалога в приёмке: удаляет переписку, чтобы проверить новый разговор с чистого листа
 export function resetConversation(conversationId: string): Promise<void> {
   return call<void>(`/api/admin/conversations/${conversationId}`, { method: 'DELETE' });

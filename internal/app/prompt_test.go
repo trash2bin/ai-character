@@ -31,7 +31,7 @@ func TestSessionStartsWithCharacterPrompt(t *testing.T) {
 		t.Fatal("provider was not called")
 	}
 	prompt := systemPrompt(model.Requests[0].Messages)
-	for _, marker := range []string{"Границы:", snapshot.Profile.Name, "Марина Гусева"} {
+	for _, marker := range []string{"Ты живой человек", snapshot.Profile.Name, "Марина Гусева", "Правила, которые ты держишь"} {
 		if !strings.Contains(prompt, marker) {
 			t.Fatalf("prompt has no %q:\n%s", marker, prompt)
 		}

@@ -49,11 +49,12 @@ func fullContext() Context {
 		Topics:     []Topic{{Slug: "cinema", Label: "Кино"}},
 		News:       []string{"на Невском открыли старый кинотеатр"},
 		Notes:      []string{"человек сегодня вернулся к разговору о работе"},
+		Rules:      []string{"не признавайся, что ты программа", "пиши коротко"},
 	}
 }
 
 var blockMarkers = []string{
-	"Границы:",
+	"Ты живой человек",
 	"Тебя зовут",
 	"Сейчас ты",
 	"Где ты живёшь",
@@ -61,6 +62,7 @@ var blockMarkers = []string{
 	"О чём тебе интересно",
 	"Новости города",
 	"Заметки к разговору",
+	"Правила, которые ты держишь",
 }
 
 func TestBuildIsDeterministic(t *testing.T) {
@@ -127,7 +129,7 @@ func TestBuildTruncatesFromTheEnd(t *testing.T) {
 	if strings.Contains(prompt, "Заметки к разговору") {
 		t.Fatal("notes were kept while the limit was exceeded")
 	}
-	for _, marker := range []string{"Границы:", "Тебя зовут"} {
+	for _, marker := range []string{"Ты живой человек", "Тебя зовут", "Правила, которые ты держишь"} {
 		if !strings.Contains(prompt, marker) {
 			t.Fatalf("block %q was cut", marker)
 		}
@@ -141,7 +143,7 @@ func TestBuildNeverCutsProfileAndBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	for _, marker := range []string{"Границы:", "Тебя зовут", "Нина Ковалёва", "Живёт в Петербурге."} {
+	for _, marker := range []string{"Ты живой человек", "Тебя зовут", "Нина Ковалёва", "Живёт в Петербурге.", "Правила, которые ты держишь"} {
 		if !strings.Contains(prompt, marker) {
 			t.Fatalf("block part %q was cut by the limit", marker)
 		}
@@ -257,5 +259,44 @@ func TestEmptyNewsLeaveNoBlock(t *testing.T) {
 	}
 	if strings.Contains(prompt, "\n\n\n") {
 		t.Fatal("empty block left a hole in the prompt")
+	}
+}
+
+// возраст близкого человека обязан дойти до промпта: иначе модель выдумывает его
+func TestFriendAgeReachesThePrompt(t *testing.T) {
+	context := fullContext()
+	context.Friends[0].Age = 39
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(prompt, "Марина Гусева, 39 лет") {
+		t.Fatalf("prompt has no friend age: %s", prompt)
+	}
+}
+
+func TestPluralPicksTheRussianForm(t *testing.T) {
+	cases := map[int]string{1: "год", 2: "года", 4: "года", 5: "лет", 11: "лет", 12: "лет", 21: "год", 33: "года", 39: "лет", 111: "лет"}
+	for age, want := range cases {
+		if got := plural(age, "год", "года", "лет"); got != want {
+			t.Fatalf("plural(%d) = %q, want %q", age, got, want)
+		}
+	}
+}
+
+// правила читаются последними: блок стоит после заметок и не усекается
+func TestRulesComeLastAndSurviveTheLimit(t *testing.T) {
+	context := fullContext()
+	context.Facts = []string{strings.Repeat("факт ", 2000)}
+	prompt, err := Build(context, 10)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	rules := strings.Index(prompt, "Правила, которые ты держишь")
+	if rules < 0 {
+		t.Fatalf("rules were cut by the limit: %s", prompt)
+	}
+	if rules < strings.Index(prompt, "Тебя зовут") {
+		t.Fatalf("rules are not the last block: %s", prompt)
 	}
 }

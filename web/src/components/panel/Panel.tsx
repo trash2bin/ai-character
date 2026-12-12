@@ -8,6 +8,7 @@ import { LifeEditor } from './LifeEditor';
 import { MoodCard } from './MoodCard';
 import { NewsEditor } from './NewsEditor';
 import { NewsPanel } from './NewsPanel';
+import { RulesEditor } from './RulesEditor';
 import { MoodEditor } from './MoodEditor';
 import { cn } from '../../lib/utils';
 
@@ -78,6 +79,7 @@ export function Panel({
         </div>
         <ResetConversation onReset={onResetConversation} />
         <GreetingEditor />
+        <RulesEditor />
         <LifeEditor />
         <MoodEditor />
         <NewsEditor />

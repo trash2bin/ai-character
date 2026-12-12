@@ -71,6 +71,36 @@ func (s *Store) Friends(ctx context.Context, characterID string) ([]character.Fr
 	return friends, nil
 }
 
+// правила для промпта: только включённые и в объявленном порядке.
+func (s *Store) Rules(ctx context.Context, characterID string) ([]character.Rule, error) {
+	rows, err := s.q.ListRules(ctx, characterID)
+	if err != nil {
+		return nil, fmt.Errorf("list rules: %w", err)
+	}
+	rules := make([]character.Rule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, character.Rule{
+			Slug: row.Slug, Text: row.Text, Enabled: row.Enabled, Position: int(row.Position),
+		})
+	}
+	return rules, nil
+}
+
+// правила для приёмки: отключённые тоже видны, иначе их нечем включить обратно.
+func (s *Store) AllRules(ctx context.Context, characterID string) ([]character.Rule, error) {
+	rows, err := s.q.ListAllRules(ctx, characterID)
+	if err != nil {
+		return nil, fmt.Errorf("list all rules: %w", err)
+	}
+	rules := make([]character.Rule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, character.Rule{
+			Slug: row.Slug, Text: row.Text, Enabled: row.Enabled, Position: int(row.Position),
+		})
+	}
+	return rules, nil
+}
+
 func (s *Store) Topics(ctx context.Context, characterID string) ([]character.Topic, error) {
 	rows, err := s.q.ListTopics(ctx, characterID)
 	if err != nil {
@@ -254,6 +284,26 @@ func saveCharacterRows(ctx context.Context, q *sqlcdb.Queries, snapshot characte
 		}); err != nil {
 			return fmt.Errorf("save friend %s: %w", friend.Slug, err)
 		}
+	}
+	slugs := make([]string, 0, len(snapshot.Rules))
+	for _, rule := range snapshot.Rules {
+		slugs = append(slugs, rule.Slug)
+		if err := q.UpsertRule(ctx, sqlcdb.UpsertRuleParams{
+			CharacterID: profile.ID,
+			Slug:        rule.Slug,
+			Text:        rule.Text,
+			Enabled:     rule.Enabled,
+			Position:    int32(rule.Position),
+		}); err != nil {
+			return fmt.Errorf("save rule %s: %w", rule.Slug, err)
+		}
+	}
+	// правило, которого больше нет в каноне, уходит из таблицы: история остаётся в версии
+	if err := q.DeleteRulesNotIn(ctx, sqlcdb.DeleteRulesNotInParams{
+		CharacterID: profile.ID,
+		Slugs:       slugs,
+	}); err != nil {
+		return fmt.Errorf("drop stale rules: %w", err)
 	}
 	for _, topic := range snapshot.Topics {
 		synonyms, err := json.Marshal(topic.Synonyms)

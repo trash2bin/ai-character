@@ -13,6 +13,7 @@ import (
 type characterFile struct {
 	Character characterSpec `yaml:"character"`
 	Friends   []friendSpec  `yaml:"friends"`
+	Rules     []ruleSpec    `yaml:"rules"`
 }
 
 type characterSpec struct {
@@ -44,6 +45,12 @@ type friendSpec struct {
 	Relation string  `yaml:"relation"`
 	Warmth   float64 `yaml:"warmth"`
 	Met      string  `yaml:"met"`
+}
+
+type ruleSpec struct {
+	Slug    string `yaml:"slug"`
+	Text    string `yaml:"text"`
+	Enabled *bool  `yaml:"enabled"`
 }
 
 type topicsFile struct {
@@ -86,6 +93,7 @@ func LoadCharacter(characterPath, topicsPath string) (character.Snapshot, error)
 		},
 		Friends: make([]character.Friend, 0, len(file.Friends)),
 		Topics:  make([]character.Topic, 0, len(topics.Topics)),
+		Rules:   make([]character.Rule, 0, len(file.Rules)),
 	}
 	for _, friend := range file.Friends {
 		snapshot.Friends = append(snapshot.Friends, character.Friend{
@@ -97,6 +105,15 @@ func LoadCharacter(characterPath, topicsPath string) (character.Snapshot, error)
 			Relation: friend.Relation,
 			Warmth:   friend.Warmth,
 			Met:      friend.Met,
+		})
+	}
+	for index, rule := range file.Rules {
+		enabled := true
+		if rule.Enabled != nil {
+			enabled = *rule.Enabled
+		}
+		snapshot.Rules = append(snapshot.Rules, character.Rule{
+			Slug: rule.Slug, Text: rule.Text, Enabled: enabled, Position: index + 1,
 		})
 	}
 	for _, topic := range topics.Topics {

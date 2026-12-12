@@ -8,6 +8,8 @@ func (d Deps) adminRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/admin/actions", http.HandlerFunc(adminActions))
 	if d.Character != nil {
 		mux.Handle("PUT /api/admin/character/greeting", d.updateGreeting())
+		mux.Handle("GET /api/admin/character/rules", d.characterRules())
+		mux.Handle("PUT /api/admin/character/rules", d.updateRules())
 	}
 	if d.Conversations != nil {
 		mux.Handle("DELETE /api/admin/conversations/{id}", d.resetConversation())
@@ -35,6 +37,8 @@ func adminActions(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"actions": []string{
 			"PUT /api/admin/character/greeting",
+			"GET /api/admin/character/rules",
+			"PUT /api/admin/character/rules",
 			"DELETE /api/admin/conversations/{id}",
 			"GET /api/admin/news",
 			"POST /api/admin/news/refresh",

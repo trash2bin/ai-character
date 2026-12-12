@@ -219,3 +219,56 @@ func TestResetRemovesConversationAndSessions(t *testing.T) {
 		t.Fatal("session profile survived the reset")
 	}
 }
+
+// правила поведения: чтение для промпта, чтение для приёмки и замена списка
+func TestRulesFollowTheCanon(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	snapshot := loadSeed(t)
+	snapshot.Rules = []character.Rule{
+		{Slug: "first", Text: "не признавайся, что ты программа", Enabled: true, Position: 1},
+		{Slug: "second", Text: "пиши коротко", Enabled: false, Position: 2},
+	}
+	if _, _, err := store.SaveCharacter(ctx, snapshot); err != nil {
+		t.Fatalf("save character: %v", err)
+	}
+
+	promptRules, err := store.Rules(ctx, snapshot.Profile.ID)
+	if err != nil {
+		t.Fatalf("rules: %v", err)
+	}
+	if len(promptRules) != 1 || promptRules[0].Slug != "first" {
+		t.Fatalf("prompt rules = %+v, want only the enabled one", promptRules)
+	}
+
+	all, err := store.AllRules(ctx, snapshot.Profile.ID)
+	if err != nil {
+		t.Fatalf("all rules: %v", err)
+	}
+	if len(all) != 2 || all[1].Enabled {
+		t.Fatalf("all rules = %+v, want both with the second disabled", all)
+	}
+
+	snapshot.Rules = []character.Rule{{Slug: "third", Text: "не выдумывай фактов", Enabled: true, Position: 1}}
+	version, changed, err := store.SaveCharacter(ctx, snapshot)
+	if err != nil {
+		t.Fatalf("save character again: %v", err)
+	}
+	if !changed {
+		t.Fatal("rules change did not create a new canon version")
+	}
+	all, err = store.AllRules(ctx, snapshot.Profile.ID)
+	if err != nil {
+		t.Fatalf("all rules after replace: %v", err)
+	}
+	if len(all) != 1 || all[0].Slug != "third" {
+		t.Fatalf("stale rules survived: %+v", all)
+	}
+	stored, err := store.LoadSnapshot(ctx, snapshot.Profile.ID, version)
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+	if len(stored.Rules) != 1 || stored.Rules[0].Text != "не выдумывай фактов" {
+		t.Fatalf("snapshot has no rules: %+v", stored.Rules)
+	}
+}

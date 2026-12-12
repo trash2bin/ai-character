@@ -14,6 +14,8 @@ import (
 type Character interface {
 	Card(ctx context.Context) (character.Card, error)
 	SetGreeting(ctx context.Context, greeting string) (int, error)
+	Rules(ctx context.Context) ([]character.Rule, error)
+	SetRules(ctx context.Context, rules []character.Rule) (int, error)
 }
 
 func (d Deps) characterCard() http.HandlerFunc {
@@ -61,6 +63,38 @@ func (d Deps) updateGreeting() http.HandlerFunc {
 			return
 		}
 		version, err := d.Character.SetGreeting(r.Context(), body.Greeting)
+		if err != nil {
+			WriteError(w, r, d.Log, characterError(err))
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]int{"version": version})
+	}
+}
+
+type rulesRequest struct {
+	Rules []character.Rule `json:"rules"`
+}
+
+// правила поведения: список заменяется целиком, порядок задаётся местом в списке.
+func (d Deps) characterRules() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rules, err := d.Character.Rules(r.Context())
+		if err != nil {
+			WriteError(w, r, d.Log, characterError(err))
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	}
+}
+
+func (d Deps) updateRules() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body rulesRequest
+		if err := DecodeJSON(r, &body); err != nil {
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		version, err := d.Character.SetRules(r.Context(), body.Rules)
 		if err != nil {
 			WriteError(w, r, d.Log, characterError(err))
 			return

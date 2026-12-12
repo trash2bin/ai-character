@@ -92,11 +92,31 @@ type Topic struct {
 	Synonyms []string `json:"synonyms"`
 }
 
+// правило поведения: текст правит приёмка, порядок задаётся позицией.
+type Rule struct {
+	Slug     string `json:"slug"`
+	Text     string `json:"text"`
+	Enabled  bool   `json:"enabled"`
+	Position int    `json:"position"`
+}
+
 // снимок канона: им объясняется, по каким данным шёл старый ответ.
 type Snapshot struct {
 	Profile Profile  `json:"profile"`
 	Friends []Friend `json:"friends"`
 	Topics  []Topic  `json:"topics"`
+	Rules   []Rule   `json:"rules"`
+}
+
+// правила идут в промпт в объявленном порядке и без отключённых.
+func (s Snapshot) EnabledRules() []string {
+	rules := make([]string, 0, len(s.Rules))
+	for _, rule := range s.Rules {
+		if rule.Enabled && strings.TrimSpace(rule.Text) != "" {
+			rules = append(rules, strings.TrimSpace(rule.Text))
+		}
+	}
+	return rules
 }
 
 func (p Profile) Validate() error {
@@ -161,6 +181,16 @@ func (s Snapshot) Validate() error {
 		if strings.TrimSpace(topic.Slug) == "" || strings.TrimSpace(topic.Label) == "" {
 			return fmt.Errorf("%w: topic slug and label are required", ErrInvalid)
 		}
+	}
+	seen := make(map[string]bool, len(s.Rules))
+	for _, rule := range s.Rules {
+		if strings.TrimSpace(rule.Slug) == "" || strings.TrimSpace(rule.Text) == "" {
+			return fmt.Errorf("%w: rule slug and text are required", ErrInvalid)
+		}
+		if seen[rule.Slug] {
+			return fmt.Errorf("%w: rule %s is declared twice", ErrInvalid, rule.Slug)
+		}
+		seen[rule.Slug] = true
 	}
 	return nil
 }

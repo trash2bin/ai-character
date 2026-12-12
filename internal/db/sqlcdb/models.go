@@ -95,6 +95,15 @@ type CharacterMood struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type CharacterRule struct {
+	CharacterID string
+	Slug        string
+	Text        string
+	Enabled     bool
+	Position    int32
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type CharacterTopic struct {
 	CharacterID string
 	Slug        string
