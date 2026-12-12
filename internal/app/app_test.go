@@ -474,3 +474,18 @@ func TestReplyDuringCompactionIsNotRejected(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// провайдер собирается из конфигурации без сети: адаптер ядра плюс свой транспорт
+func TestGatewayClientIsBuiltFromConfig(t *testing.T) {
+	client, err := gatewayClient(config.LLM{
+		BaseURL: "https://gateway.example/v1",
+		APIKey:  config.Secret("key"),
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("gateway client: %v", err)
+	}
+	if client == nil {
+		t.Fatal("gateway client is nil")
+	}
+}

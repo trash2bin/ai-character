@@ -4,12 +4,16 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	sdk "github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/trash2bin/agentygo/agent"
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/llm"
+	llmopenai "github.com/trash2bin/agentygo/llm/openai"
 	"github.com/trash2bin/agentygo/meter"
 	agenttools "github.com/trash2bin/agentygo/tools"
 
@@ -20,7 +24,6 @@ import (
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
 	"github.com/trash2bin/ai-character/internal/life"
-	"github.com/trash2bin/ai-character/internal/llmclient"
 	"github.com/trash2bin/ai-character/internal/mood"
 	"github.com/trash2bin/ai-character/internal/news"
 	"github.com/trash2bin/ai-character/internal/pgstore"
@@ -224,12 +227,7 @@ func lifeLocation(name string) *time.Location {
 func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Router, error) {
 	client := deps.Client
 	if client == nil {
-		built, err := llmclient.New(llmclient.Config{
-			BaseURL:       deps.Config.LLM.BaseURL,
-			APIKey:        deps.Config.LLM.APIKey.Value(),
-			HeaderTimeout: deps.Config.LLM.Timeout,
-			Logger:        deps.Log,
-		})
+		built, err := gatewayClient(deps.Config.LLM)
 		if err != nil {
 			return nil, fmt.Errorf("app: build llm client: %w", err)
 		}
@@ -246,6 +244,21 @@ func newRouter(deps Deps, storage *pgstore.Store, metrics meter.Meter) (*llm.Rou
 		return nil, fmt.Errorf("app: build router: %w", err)
 	}
 	return router, nil
+}
+
+// шлюз говорит на Responses API, поэтому адаптер ядровой: свой остаётся только
+// транспорт, потому что таймаут заголовков это настройка приложения.
+func gatewayClient(cfg config.LLM) (llm.Client, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = cfg.Timeout
+	// повторы делает роутер: скрытые повторы SDK прошли бы мимо его учёта и cooldown
+	built := sdk.NewClient(
+		option.WithAPIKey(cfg.APIKey.Value()),
+		option.WithBaseURL(cfg.BaseURL),
+		option.WithHTTPClient(&http.Client{Transport: transport}),
+		option.WithMaxRetries(0),
+	)
+	return llmopenai.New(&built)
 }
 
 // реестр описывает единственную модель шлюза: уровень thinking объявляется усилием,
@@ -273,8 +286,9 @@ func registryOf(cfg config.Config) llm.Registry {
 					Thinking:       llm.ThinkingSpec{Effort: effort},
 				},
 				Pricing: llm.Pricing{
-					InputPerMillion:  cfg.LLM.InputPerMillion,
-					OutputPerMillion: cfg.LLM.OutputPerMillion,
+					InputPerMillion:     cfg.LLM.InputPerMillion,
+					OutputPerMillion:    cfg.LLM.OutputPerMillion,
+					ReasoningPerMillion: cfg.LLM.ReasoningPerMillion,
 				},
 			},
 		},
@@ -304,7 +318,7 @@ func backgroundModel(cfg config.Config) string {
 
 // задание получает фоновую модель и малое число турнов: результат структурный.
 func jobBudgetOf(cfg config.Config) core.Budget {
-	return budgetFor(cfg, cfg.Jobs.MaxTurns, cfg.LLM.BackgroundModel)
+	return budgetFor(cfg, cfg.Jobs.MaxTurns, backgroundModel(cfg))
 }
 
 func budgetFor(cfg config.Config, turns int, model string) core.Budget {

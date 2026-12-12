@@ -207,3 +207,21 @@ func TestLoadReadsQueueTick(t *testing.T) {
 		t.Fatalf("default queue tick = %v, want 5s", cfg.Queue.Tick)
 	}
 }
+
+// цена reasoning читается отдельно: при нуле токены размышлений считаются бесплатными
+func TestLoadReadsReasoningPrice(t *testing.T) {
+	pairs := valid()
+	pairs["LLM_REASONING_PER_MILLION"] = "0.28"
+	cfg, err := Load(lookupFrom(pairs))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.LLM.ReasoningPerMillion != 0.28 {
+		t.Fatalf("reasoning price = %v, want 0.28", cfg.LLM.ReasoningPerMillion)
+	}
+
+	pairs["LLM_REASONING_PER_MILLION"] = "-1"
+	if _, err := Load(lookupFrom(pairs)); err == nil {
+		t.Fatal("negative reasoning price is accepted")
+	}
+}
