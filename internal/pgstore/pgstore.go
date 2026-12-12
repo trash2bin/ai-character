@@ -42,6 +42,8 @@ type Store struct {
 	compaction compaction.Settings
 	// канон принадлежит одному персонажу: темы нужны словарю отбора новостей
 	characterID string
+	// получатель сигнала об изменении лора: индекс обновляется после коммита, а не в транзакции
+	loreHook func()
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, budget, jobBudget core.Budget) *Store {
@@ -63,3 +65,13 @@ func (s *Store) SetSummaryBudget(budget core.Budget) { s.summaryBudget = budget 
 
 // задаёт пороги контекста: без них хвост не ограничивается и сжатие теряет смысл.
 func (s *Store) SetCompactionSettings(settings compaction.Settings) { s.compaction = settings }
+
+// задаёт получателя сигнала об изменении лора: без него индекс живёт до make reindex-lore.
+func (s *Store) SetLoreHook(hook func()) { s.loreHook = hook }
+
+// сообщает об изменении лора вне транзакции: отказ индексации не отменяет запись.
+func (s *Store) loreChanged() {
+	if s.loreHook != nil {
+		s.loreHook()
+	}
+}

@@ -48,9 +48,16 @@ type NotesReader interface {
 	NoteLines(ctx context.Context, conversationID string, limit int) ([]string, error)
 }
 
-// отдаёт строки фактов и их полное число: счётчик нужен для давления на лимит.
+// факты для контекста: о человеке и о его близких раздельно, счёт только по первым.
+type PromptFacts struct {
+	About []string
+	Kin   []string
+	Total int
+	Limit int
+}
+
 type FactsReader interface {
-	FactsForPrompt(ctx context.Context, conversationID string, limit int) ([]string, int, error)
+	FactsForPrompt(ctx context.Context, conversationID string, limit int) (PromptFacts, error)
 }
 
 type Composer struct {
@@ -190,9 +197,10 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 			limit = 50
 		}
 		// факты не блокируют ответ: без них блок просто отсутствует
-		if lines, total, err := c.Facts.FactsForPrompt(ctx, conversationID, limit); err == nil {
-			context.Facts, context.FactsTotal, context.FactsLimit = lines, total, limit
-			context.Pressure = pressureOnFacts(total, limit)
+		if facts, err := c.Facts.FactsForPrompt(ctx, conversationID, limit); err == nil {
+			context.Facts, context.Kin = facts.About, facts.Kin
+			context.FactsTotal, context.FactsLimit = facts.Total, limit
+			context.Pressure = pressureOnFacts(facts.Total, limit)
 		} else if c.Log != nil {
 			c.Log.Warn("facts are not in the context", "conversation", conversationID, "error", err)
 		}

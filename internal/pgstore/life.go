@@ -224,6 +224,8 @@ func (s *Store) SaveLifeArc(ctx context.Context, arc life.Arc) error {
 	}); err != nil {
 		return fmt.Errorf("save life arc %s: %w", arc.ID, err)
 	}
+	// выключенная арка уносит свои события из лора
+	s.loreChanged()
 	return nil
 }
 
@@ -255,6 +257,8 @@ func (s *Store) SaveLifeEvent(ctx context.Context, event life.Event) error {
 	}); err != nil {
 		return fmt.Errorf("save life event %s: %w", event.ID, err)
 	}
+	// правка текста и переключение активности меняют набор лора
+	s.loreChanged()
 	return nil
 }
 

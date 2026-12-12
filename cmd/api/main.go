@@ -124,6 +124,10 @@ func run() error {
 		}
 		return err
 	}
+	// переиндексация лора идёт своей горутиной: пул закрывается после неё, а не под ней
+	if err := built.Lore.Wait(shutdownCtx); err != nil {
+		log.Warn("lore refresh did not finish", "error", err)
+	}
 	return nil
 }
 

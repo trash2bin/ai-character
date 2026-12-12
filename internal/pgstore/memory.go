@@ -20,6 +20,9 @@ import (
 	"github.com/trash2bin/ai-character/internal/memory"
 )
 
+// фактов о близких в контексте немного: они дополняют канон, а не заменяют его
+const loreFactsLimit = 10
+
 // уникальный индекс активного факта: конфликт приходит сюда, а не проверкой перед вставкой.
 const uniqueViolation = "23505"
 
@@ -286,35 +289,56 @@ func (s *Store) ListFacts(ctx context.Context, userID string) ([]memory.Fact, er
 	return facts, nil
 }
 
-// FactsForPrompt отдаёт факты о человеке по владельцу диалога: лор в блок не попадает.
-func (s *Store) FactsForPrompt(ctx context.Context, conversationID string, limit int) ([]string, int, error) {
+// отдаёт факты о человеке по владельцу диалога: лор в блок не попадает.
+func (s *Store) FactsForPrompt(ctx context.Context, conversationID string, limit int) (character.PromptFacts, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	userID, err := s.q.ConversationOwner(ctx, conversationID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, 0, nil
+			return character.PromptFacts{}, nil
 		}
-		return nil, 0, fmt.Errorf("conversation owner: %w", err)
+		return character.PromptFacts{}, fmt.Errorf("conversation owner: %w", err)
 	}
 	rows, err := s.q.ListActiveUserFacts(ctx, userID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("facts for the prompt: %w", err)
+		return character.PromptFacts{}, fmt.Errorf("facts for the prompt: %w", err)
 	}
-	lines := make([]string, 0, limit)
+	facts := character.PromptFacts{About: make([]string, 0, limit), Limit: limit}
 	for _, row := range rows {
-		if len(lines) == limit {
+		if len(facts.About) == limit {
 			break
 		}
 		// в контекст идут только слова: числа и веса остаются в базе
-		lines = append(lines, row.Property+": "+row.Value)
+		facts.About = append(facts.About, row.Property+": "+row.Value)
 	}
 	count, err := s.q.CountActiveUserFacts(ctx, userID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("count facts: %w", err)
+		return character.PromptFacts{}, fmt.Errorf("count facts: %w", err)
 	}
-	return lines, int(count), nil
+	facts.Total = int(count)
+	lore, err := s.q.ListActiveLoreFacts(ctx, sqlcdb.ListActiveLoreFactsParams{
+		UserID: userID, CharacterID: s.characterID,
+	})
+	if err != nil {
+		return character.PromptFacts{}, fmt.Errorf("lore facts for the prompt: %w", err)
+	}
+	for _, row := range lore {
+		if len(facts.Kin) == loreFactsLimit {
+			break
+		}
+		facts.Kin = append(facts.Kin, kinLine(row))
+	}
+	return facts, nil
+}
+
+// факт о близком подписан именем: модель не должна угадывать, о ком строка
+func kinLine(row sqlcdb.ListActiveLoreFactsRow) string {
+	if row.SubjectKind == string(memory.SubjectCharacter) || row.FriendName == "" {
+		return row.Property + ": " + row.Value
+	}
+	return row.FriendName + ": " + row.Property + ": " + row.Value
 }
 
 func (s *Store) CountActiveFacts(ctx context.Context, userID string) (int, error) {

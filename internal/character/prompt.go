@@ -22,11 +22,13 @@ var (
 
 // всё, что попадает в контекст: отсутствующие данные дают пустой блок.
 type Context struct {
-	Profile    Profile
-	Friends    []Friend
-	Mood       MoodLine
-	City       string
-	Facts      []string
+	Profile Profile
+	Friends []Friend
+	Mood    MoodLine
+	City    string
+	Facts   []string
+	// Kin это факты о персонаже и друзьях: они дополняют канон
+	Kin        []string
 	FactsTotal int
 	// FactsLimit это потолок активных фактов, Pressure просит консолидировать
 	FactsLimit int
@@ -53,6 +55,7 @@ type factsBlock struct {
 	Limit    int
 	Pressure bool
 	Facts    []string
+	Kin      []string
 }
 
 type topicsBlock struct {
@@ -81,8 +84,10 @@ func (c Context) blocks() (map[string]string, error) {
 	if c.City != "" {
 		data["city"] = c.City
 	}
-	if len(c.Facts) > 0 {
-		data["facts"] = factsBlock{Total: c.FactsTotal, Limit: c.FactsLimit, Pressure: c.Pressure, Facts: c.Facts}
+	if len(c.Facts) > 0 || len(c.Kin) > 0 {
+		data["facts"] = factsBlock{
+			Total: c.FactsTotal, Limit: c.FactsLimit, Pressure: c.Pressure, Facts: c.Facts, Kin: c.Kin,
+		}
 	}
 	if len(labels) > 0 {
 		data["topics"] = topicsBlock{Labels: labels}

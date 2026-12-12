@@ -63,6 +63,8 @@ type App struct {
 	Memory       *memory.Searcher
 	MemoryWorker *memory.Worker
 	MemoryAdmin  *memory.Service
+	// Lore держит индекс мира в свежести после правок канона.
+	Lore *memory.LoreRefresher
 }
 
 func New(deps Deps) (*App, error) {
@@ -107,6 +109,10 @@ func New(deps Deps) (*App, error) {
 	memoryIndexer := &memory.Indexer{
 		Store: storage, Embedder: memoryEmbedder, EpisodeSize: deps.Config.Memory.EpisodeMessages,
 	}
+	// лор переиндексируется после каждой правки канона: сигнал приходит из хранилища после коммита
+	loreRefresher := memory.NewLoreRefresher(storage, memoryIndexer, deps.Config.Character.ID)
+	loreRefresher.Log = deps.Log
+	storage.SetLoreHook(loreRefresher.Notify)
 	memoryWriter := &memory.Writer{Store: storage, CharacterID: deps.Config.Character.ID, Index: memoryIndexer, Log: deps.Log}
 	memorySearcher := &memory.Searcher{
 		Store: storage, Embedder: memoryEmbedder,
@@ -223,7 +229,7 @@ func New(deps Deps) (*App, error) {
 		Service: service, Jobs: runner, Chat: turns, Store: storage,
 		Character: composer, Mood: moodService, News: newsCollector,
 		Compaction: compactor, CompactionWorker: compactionWorker,
-		Memory: memorySearcher, MemoryWorker: memoryWorker, MemoryAdmin: memoryAdmin,
+		Memory: memorySearcher, MemoryWorker: memoryWorker, MemoryAdmin: memoryAdmin, Lore: loreRefresher,
 	}, nil
 }
 

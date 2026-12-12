@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -432,5 +433,50 @@ func TestAwaitWaitsForTheRunningCompaction(t *testing.T) {
 	}
 	if err := <-waited; err != nil {
 		t.Fatalf("await: %v", err)
+	}
+}
+
+type fakeIndexer struct {
+	mu        sync.Mutex
+	summaries []string
+	err       error
+}
+
+func (f *fakeIndexer) IndexSummary(_ context.Context, conversationID string, summaryID int64, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.summaries = append(f.summaries, conversationID+":"+strconv.FormatInt(summaryID, 10)+"|"+text)
+	return f.err
+}
+
+// сжатый разговор должен находиться поиском: иначе человек теряет память после сжатия
+func TestCompactedSummaryGoesToTheSearchIndex(t *testing.T) {
+	store := filledStore(t)
+	indexer := &fakeIndexer{}
+	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
+	service.Indexer = indexer
+	if err := service.Compact(context.Background(), "c1", TriggerHard); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if len(indexer.summaries) != 1 {
+		t.Fatalf("indexed = %v", indexer.summaries)
+	}
+	// повествование и открытые нити вместе: поиск должен находить обе части
+	want := "c1:" + strconv.FormatInt(store.summary.ID, 10) + "|жили были\nобещала рассказать про кино"
+	if indexer.summaries[0] != want {
+		t.Fatalf("indexed = %q, want %q", indexer.summaries[0], want)
+	}
+}
+
+// отказ индексации не отменяет сжатие и не роняет ход
+func TestSummaryIndexingFailureDoesNotFailCompaction(t *testing.T) {
+	store := filledStore(t)
+	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
+	service.Indexer = &fakeIndexer{err: errors.New("провайдер недоступен")}
+	if err := service.Compact(context.Background(), "c1", TriggerHard); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if store.summary == nil || len(store.runs) != 1 || store.runs[0].Error != "" {
+		t.Fatalf("summary = %+v, runs = %+v", store.summary, store.runs)
 	}
 }

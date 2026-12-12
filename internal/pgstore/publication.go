@@ -80,5 +80,7 @@ func (s *Store) AppendMachineMessage(ctx context.Context, conversationID string,
 	if err := tx.Commit(ctx); err != nil {
 		return 0, false, fmt.Errorf("commit machine message: %w", err)
 	}
+	// наступившее событие становится частью прожитого мира: лор переиндексируется
+	s.loreChanged()
 	return seq, true, nil
 }

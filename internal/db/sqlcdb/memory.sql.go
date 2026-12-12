@@ -408,6 +408,51 @@ func (q *Queries) ListActiveFacts(ctx context.Context, userID string) ([]ListAct
 	return items, nil
 }
 
+const listActiveLoreFacts = `-- name: ListActiveLoreFacts :many
+select f.property, f.value, f.subject_kind, coalesce(cf.name, '')::text as friend_name
+from memory_facts f
+left join character_friends cf on cf.character_id = $1 and cf.slug = f.subject_ref
+where f.user_id = $2 and f.status = 'active' and f.subject_kind in ('character', 'friend')
+order by f.importance desc, f.id
+`
+
+type ListActiveLoreFactsParams struct {
+	CharacterID string
+	UserID      string
+}
+
+type ListActiveLoreFactsRow struct {
+	Property    string
+	Value       string
+	SubjectKind string
+	FriendName  string
+}
+
+func (q *Queries) ListActiveLoreFacts(ctx context.Context, arg ListActiveLoreFactsParams) ([]ListActiveLoreFactsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveLoreFacts, arg.CharacterID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveLoreFactsRow
+	for rows.Next() {
+		var i ListActiveLoreFactsRow
+		if err := rows.Scan(
+			&i.Property,
+			&i.Value,
+			&i.SubjectKind,
+			&i.FriendName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveUserFacts = `-- name: ListActiveUserFacts :many
 select id, subject_kind, subject_ref, property, value, importance, created_at
 from memory_facts

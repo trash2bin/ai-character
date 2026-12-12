@@ -179,3 +179,52 @@ func TestIndexWithoutAModelIsOff(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// изменённые документы считаются одной пачкой: провайдер принимает список текстов
+func TestReindexLoreEmbedsChangedDocumentsInOneCall(t *testing.T) {
+	store := newFakeIndexStore()
+	embedder := &countingEmbedder{name: "fake"}
+	indexer := &Indexer{Store: store, Embedder: embedder}
+	documents := []Document{
+		{RefID: "profile", Text: "Нина Ковалёва"},
+		{RefID: "friend:marina", Text: "Марина, напарница"},
+		{RefID: "event:remont", Text: "Вывезли кресла"},
+	}
+	if _, err := indexer.ReindexLore(context.Background(), documents); err != nil {
+		t.Fatalf("reindex: %v", err)
+	}
+	if embedder.calls != 1 || embedder.texts != 3 {
+		t.Fatalf("embedding calls = %d for %d texts, want one call of three", embedder.calls, embedder.texts)
+	}
+	if _, err := indexer.ReindexLore(context.Background(), documents); err != nil {
+		t.Fatalf("second reindex: %v", err)
+	}
+	if embedder.calls != 1 {
+		t.Fatalf("embedding calls = %d on the repeated run, want no new vectors", embedder.calls)
+	}
+}
+
+// правка одного события не тянет полный переиндексации: считается только его текст
+func TestReindexLoreEmbedsOnlyTheChangedEvent(t *testing.T) {
+	store := newFakeIndexStore()
+	embedder := &countingEmbedder{name: "fake"}
+	indexer := &Indexer{Store: store, Embedder: embedder}
+	if _, err := indexer.ReindexLore(context.Background(), []Document{
+		{RefID: "profile", Text: "Нина Ковалёва"},
+		{RefID: "event:remont", Text: "Вывезли кресла"},
+	}); err != nil {
+		t.Fatalf("first reindex: %v", err)
+	}
+	if _, err := indexer.ReindexLore(context.Background(), []Document{
+		{RefID: "profile", Text: "Нина Ковалёва"},
+		{RefID: "event:remont", Text: "Кресла вернули в квартиру"},
+	}); err != nil {
+		t.Fatalf("second reindex: %v", err)
+	}
+	if embedder.calls != 2 || embedder.texts != 3 {
+		t.Fatalf("embedding calls = %d for %d texts, want one new text", embedder.calls, embedder.texts)
+	}
+	if store.records["event:remont"].Text != "Кресла вернули в квартиру" {
+		t.Fatalf("event record = %+v", store.records["event:remont"])
+	}
+}

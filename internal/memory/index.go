@@ -148,6 +148,7 @@ func (i *Indexer) ReindexLore(ctx context.Context, documents []Document) (int, e
 	model := i.Embedder.ModelName()
 	written := 0
 	alive := make(map[string]bool, len(documents))
+	changed := make([]Document, 0, len(documents))
 	for _, document := range documents {
 		alive[document.RefID] = true
 		matches, err := i.Store.IndexRecordMatches(ctx, KindLore, document.RefID, model, document.Text)
@@ -157,10 +158,15 @@ func (i *Indexer) ReindexLore(ctx context.Context, documents []Document) (int, e
 		if matches {
 			continue
 		}
-		if err := i.index(ctx, KindLore, document.RefID, "", document.Text); err != nil {
+		changed = append(changed, document)
+	}
+	// изменённые документы считаются одной пачкой: провайдер принимает список текстов
+	for start := 0; start < len(changed); start += loreBatch {
+		end := min(start+loreBatch, len(changed))
+		if err := i.indexBatch(ctx, KindLore, "", changed[start:end]); err != nil {
 			return written, err
 		}
-		written++
+		written += end - start
 	}
 	// событие могли выключить или удалить: его запись не должна оставаться активной
 	refs, err := i.Store.ListIndexRefs(ctx, KindLore, model)
@@ -179,15 +185,32 @@ func (i *Indexer) ReindexLore(ctx context.Context, documents []Document) (int, e
 }
 
 func (i *Indexer) index(ctx context.Context, kind Kind, refID, userID, text string) error {
-	vectors, err := i.Embedder.Embed(ctx, []string{text})
+	return i.indexBatch(ctx, kind, userID, []Document{{RefID: refID, Text: text}})
+}
+
+// indexBatch считает векторы одной пачкой и пишет записи по порядку документов.
+func (i *Indexer) indexBatch(ctx context.Context, kind Kind, userID string, documents []Document) error {
+	if len(documents) == 0 {
+		return nil
+	}
+	texts := make([]string, 0, len(documents))
+	for _, document := range documents {
+		texts = append(texts, document.Text)
+	}
+	vectors, err := i.Embedder.Embed(ctx, texts)
 	if err != nil {
-		return fmt.Errorf("embed %s %s: %w", kind, refID, err)
+		return fmt.Errorf("embed %s %s: %w", kind, documents[0].RefID, err)
 	}
-	if len(vectors) != 1 {
-		return fmt.Errorf("embed %s %s: no vector returned", kind, refID)
+	if len(vectors) != len(documents) {
+		return fmt.Errorf("embed %s %s: %d vectors for %d texts", kind, documents[0].RefID, len(vectors), len(documents))
 	}
-	return i.Store.UpsertIndexRecord(ctx, Record{
-		Kind: kind, RefID: refID, UserID: userID, Text: text,
-		Embedding: vectors[0], Model: i.Embedder.ModelName(), Dims: i.Embedder.Dimensions(),
-	})
+	for index, document := range documents {
+		if err := i.Store.UpsertIndexRecord(ctx, Record{
+			Kind: kind, RefID: document.RefID, UserID: userID, Text: document.Text,
+			Embedding: vectors[index], Model: i.Embedder.ModelName(), Dims: i.Embedder.Dimensions(),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

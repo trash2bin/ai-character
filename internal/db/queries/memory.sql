@@ -140,3 +140,10 @@ order by m.seq;
 
 -- name: CountIndexRecords :one
 select count(*) from memory_index where active and (sqlc.narg(model)::text is null or model = sqlc.narg(model));
+
+-- name: ListActiveLoreFacts :many
+select f.property, f.value, f.subject_kind, coalesce(cf.name, '')::text as friend_name
+from memory_facts f
+left join character_friends cf on cf.character_id = sqlc.arg(character_id) and cf.slug = f.subject_ref
+where f.user_id = sqlc.arg(user_id) and f.status = 'active' and f.subject_kind in ('character', 'friend')
+order by f.importance desc, f.id;

@@ -385,3 +385,30 @@ func TestPressureStartsAtFourFifths(t *testing.T) {
 		}
 	}
 }
+
+// факты о близких идут отдельной секцией: личный блок остаётся только о человеке
+func TestKinFactsGetTheirOwnSection(t *testing.T) {
+	context := Context{
+		Facts:      []string{"работа: фельдшер на скорой"},
+		FactsTotal: 1, FactsLimit: 50,
+		Kin: []string{"Марина Гусева: работа: врач в поликлинике"},
+	}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(prompt, "Что ты знаешь о человеке (1 из 50):") || !strings.Contains(prompt, "- работа: фельдшер на скорой") {
+		t.Fatalf("personal block is missing:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Что ты знаешь о близких и о себе:") || !strings.Contains(prompt, "- Марина Гусева: работа: врач в поликлинике") {
+		t.Fatalf("kin section is missing:\n%s", prompt)
+	}
+	// без фактов о близких секции нет вовсе
+	plain, err := Build(Context{Facts: []string{"работа: фельдшер"}, FactsTotal: 1, FactsLimit: 50}, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if strings.Contains(plain, "о близких") {
+		t.Fatalf("empty kin section is in the prompt:\n%s", plain)
+	}
+}

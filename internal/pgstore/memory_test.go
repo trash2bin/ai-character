@@ -211,12 +211,12 @@ func TestDeleteFactHidesItFromSearch(t *testing.T) {
 		t.Fatalf("deleted fact is still searchable: %+v", hits)
 	}
 	// и в контексте его тоже нет: удаление видно со следующего хода
-	lines, total, err := store.FactsForPrompt(ctx, "c1", 10)
+	prompt, err := store.FactsForPrompt(ctx, "c1", 10)
 	if err != nil {
 		t.Fatalf("facts for the prompt: %v", err)
 	}
-	if len(lines) != 0 || total != 0 {
-		t.Fatalf("deleted fact is still in the context: %v, %d", lines, total)
+	if len(prompt.About) != 0 || prompt.Total != 0 {
+		t.Fatalf("deleted fact is still in the context: %v, %d", prompt.About, prompt.Total)
 	}
 }
 
@@ -281,28 +281,31 @@ func TestFactsForPromptTakesTheOwnerAndOrdersByImportance(t *testing.T) {
 			t.Fatalf("write %s: %v", fact.Property, err)
 		}
 	}
-	lines, total, err := store.FactsForPrompt(ctx, "c1", 10)
+	prompt, err := store.FactsForPrompt(ctx, "c1", 10)
 	if err != nil {
 		t.Fatalf("facts for the prompt: %v", err)
 	}
-	// лор в блок не попадает: факт о персонаже это не память о человеке
-	if total != 2 || len(lines) != 2 {
-		t.Fatalf("lines = %v, total = %d", lines, total)
+	// счётчик и давление считают только человека, факт о персонаже идёт в отдельную секцию
+	if prompt.Total != 2 || len(prompt.About) != 2 {
+		t.Fatalf("about = %v, total = %d", prompt.About, prompt.Total)
 	}
-	if lines[0] != "работа: фельдшер на скорой" || lines[1] != "хобби: собирает пластинки" {
-		t.Fatalf("order = %v, want the important ones first", lines)
+	if prompt.About[0] != "работа: фельдшер на скорой" || prompt.About[1] != "хобби: собирает пластинки" {
+		t.Fatalf("order = %v, want the important ones first", prompt.About)
+	}
+	if len(prompt.Kin) != 1 || prompt.Kin[0] != "характер: упрямая" {
+		t.Fatalf("kin = %v, want the fact about the character", prompt.Kin)
 	}
 	// лимит блока не влияет на счётчик: он показывает всё, что накопилось
-	lines, total, err = store.FactsForPrompt(ctx, "c1", 1)
+	prompt, err = store.FactsForPrompt(ctx, "c1", 1)
 	if err != nil {
 		t.Fatalf("limited facts: %v", err)
 	}
-	if len(lines) != 1 || total != 2 {
-		t.Fatalf("limited lines = %v, total = %d", lines, total)
+	if len(prompt.About) != 1 || prompt.Total != 2 {
+		t.Fatalf("limited about = %v, total = %d", prompt.About, prompt.Total)
 	}
 	// чужой диалог ничего не отдаёт
-	if lines, total, err := store.FactsForPrompt(ctx, "c-unknown", 10); err != nil || len(lines) != 0 || total != 0 {
-		t.Fatalf("unknown conversation: %v, %d, %v", lines, total, err)
+	if prompt, err := store.FactsForPrompt(ctx, "c-unknown", 10); err != nil || len(prompt.About) != 0 || prompt.Total != 0 {
+		t.Fatalf("unknown conversation: %v, %d, %v", prompt.About, prompt.Total, err)
 	}
 }
 
@@ -457,5 +460,34 @@ func TestIndexSummaryReplacesThePreviousOne(t *testing.T) {
 	}
 	if len(refs) != 1 || refs[0] != "c1:2" {
 		t.Fatalf("summary refs = %v, want only the last one", refs)
+	}
+}
+
+// факт о друге читается контекстом с именем друга: иначе модель не поймёт, о ком строка
+func TestFriendFactReachesTheContextWithTheName(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	seedConversation(t, store, "c1", 1)
+	snapshot := loadSeed(t)
+	if _, _, err := store.SaveCharacter(ctx, snapshot); err != nil {
+		t.Fatalf("seed character: %v", err)
+	}
+	store.SetCharacter(snapshot.Profile.ID)
+	writer := &memory.Writer{Store: store, CharacterID: snapshot.Profile.ID}
+	if _, err := writer.Write(ctx, "u1", "c1", memory.WriteInput{
+		Subject: memory.SubjectFriend, SubjectRef: "marina", Property: "работа", Value: "врач в поликлинике", Importance: 3,
+	}); err != nil {
+		t.Fatalf("write friend fact: %v", err)
+	}
+	prompt, err := store.FactsForPrompt(ctx, "c1", 10)
+	if err != nil {
+		t.Fatalf("facts for the prompt: %v", err)
+	}
+	if len(prompt.Kin) != 1 || prompt.Kin[0] != "Марина Гусева: работа: врач в поликлинике" {
+		t.Fatalf("kin = %v", prompt.Kin)
+	}
+	// в личный блок и в счётчик факт о друге не попадает
+	if len(prompt.About) != 0 || prompt.Total != 0 {
+		t.Fatalf("about = %v, total = %d", prompt.About, prompt.Total)
 	}
 }

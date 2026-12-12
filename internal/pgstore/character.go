@@ -185,6 +185,9 @@ func (s *Store) SaveCharacter(ctx context.Context, snapshot character.Snapshot) 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, false, fmt.Errorf("commit character seed: %w", err)
 	}
+	if changed {
+		s.loreChanged()
+	}
 	return int(version), changed, nil
 }
 
@@ -212,6 +215,8 @@ func (s *Store) ArchiveFriend(ctx context.Context, characterID, slug string) err
 	if updated == 0 {
 		return character.ErrNotFound
 	}
+	// архивный друг уходит из лора: его текст не должен остаться в поиске
+	s.loreChanged()
 	return nil
 }
 
