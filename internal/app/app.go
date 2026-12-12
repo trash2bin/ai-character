@@ -24,6 +24,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
 	"github.com/trash2bin/ai-character/internal/life"
+	"github.com/trash2bin/ai-character/internal/memory"
 	"github.com/trash2bin/ai-character/internal/mood"
 	"github.com/trash2bin/ai-character/internal/news"
 	"github.com/trash2bin/ai-character/internal/pgstore"
@@ -57,6 +58,9 @@ type App struct {
 	// Compaction сводит длинные диалоги, Worker запускает её в фоне.
 	Compaction       *compaction.Service
 	CompactionWorker *compaction.Worker
+	// Memory ищет по архиву и лору, MemoryWorker индексирует новые эпизоды.
+	Memory       *memory.Searcher
+	MemoryWorker *memory.Worker
 }
 
 func New(deps Deps) (*App, error) {
@@ -96,9 +100,22 @@ func New(deps Deps) (*App, error) {
 		Log:      deps.Log,
 		Settings: newsSettings,
 	}
+	memoryEmbedder := memory.NewOpenAIEmbedder(deps.Config.Embedding.BaseURL, string(deps.Config.Embedding.APIKey),
+		deps.Config.Embedding.Model, deps.Config.Embedding.Dims, deps.Config.Embedding.Timeout)
+	memoryIndexer := &memory.Indexer{
+		Store: storage, Embedder: memoryEmbedder, EpisodeSize: deps.Config.Memory.EpisodeMessages,
+	}
+	memoryWriter := &memory.Writer{Store: storage, CharacterID: deps.Config.Character.ID, Index: memoryIndexer, Log: deps.Log}
+	memorySearcher := &memory.Searcher{
+		Store: storage, Embedder: memoryEmbedder,
+		DefaultLimit: deps.Config.Memory.SearchLimit, MinSimilarity: deps.Config.Memory.MinSimilarity,
+	}
 	factory := tools.NewFactory(
 		mood.NewTool(deps.Config.Character.ID, storage, moodSettings, deps.Config.Mood.MaxCallsPerSession),
 		news.NewTool(storage, newsSettings.Window),
+		memory.NewWriteTool(memoryWriter, deps.Config.Memory.MaxCallsPerSession),
+		memory.NewSearchTool(memorySearcher, deps.Config.Memory.MaxCallsPerSession),
+		memory.NewLoreTool(memorySearcher, deps.Config.Memory.MaxCallsPerSession),
 	)
 	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
@@ -125,8 +142,8 @@ func New(deps Deps) (*App, error) {
 		return nil, err
 	}
 	// сводка это отдельный прогон со своим бюджетом турнов: лимит задания здесь не годится
-	summaryRegistry := jobs.NewRegistry()
-	summaryService, err := jobServiceOf(deps, storage, router, metrics, summaryRegistry)
+	backgroundRegistry := jobs.NewRegistry()
+	backgroundService, err := jobServiceOf(deps, storage, router, metrics, backgroundRegistry)
 	if err != nil {
 		return nil, err
 	}
@@ -144,24 +161,34 @@ func New(deps Deps) (*App, error) {
 		Limit:      deps.Config.Character.PromptBytes,
 	}
 	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
+	busySet := busy.New()
+	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
+	compactionSettings := deps.Config.Compaction.Thresholds()
+	compactionSettings.Model = backgroundModel(deps.Config)
+	storage.SetCompactionSettings(compactionSettings)
+	// фоновые прогоны не помечают диалог занятым: реплика ждёт сводку через Await, а генерация
+	// идёт внутри подготовки хода
+	backgroundRunner := &jobs.Runner{Service: backgroundService, Front: FrontID, Registry: backgroundRegistry, Logger: deps.Log}
 	lifeEngine := &life.Engine{
 		Mood:    moodService,
 		CatchUp: life.NewService(storage, lifeLocation(deps.Config.Life.Timezone), deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
 		Publisher: &life.Publisher{
 			Store: storage,
 		},
+		Generator: &life.Generator{
+			Store:       storage,
+			Runner:      backgroundRunner,
+			CharacterID: deps.Config.Character.ID,
+			Quiet:       time.Duration(deps.Config.Life.QuietHours) * time.Hour,
+			Timeout:     deps.Config.Life.GenerationTimeout,
+			Location:    lifeLocation(deps.Config.Life.Timezone),
+			Log:         deps.Log,
+		},
 		Log: deps.Log,
 	}
-	busySet := busy.New()
-	runner := &jobs.Runner{Service: jobService, Front: FrontID, Registry: jobRegistry, Logger: deps.Log, Busy: busySet}
-	compactionSettings := deps.Config.Compaction.Thresholds()
-	compactionSettings.Model = backgroundModel(deps.Config)
-	storage.SetCompactionSettings(compactionSettings)
-	// прогон сводки не помечает диалог занятым: реплика ждёт его через Await, а не получает отказ
-	summaryRunner := &jobs.Runner{Service: summaryService, Front: FrontID, Registry: summaryRegistry, Logger: deps.Log}
 	compactor := &compaction.Service{
 		Store:    storage,
-		Runner:   summaryRunner,
+		Runner:   backgroundRunner,
 		Prompter: composer,
 		Log:      deps.Log,
 		Meter:    metrics,
@@ -169,6 +196,7 @@ func New(deps Deps) (*App, error) {
 		Settings: compactionSettings,
 	}
 	compactionWorker := &compaction.Worker{Service: compactor, Log: deps.Log}
+	memoryWorker := &memory.Worker{Store: storage, Indexer: memoryIndexer, Log: deps.Log}
 	turns := &chat.Service{
 		Agent:       service,
 		Store:       storage,
@@ -179,6 +207,7 @@ func New(deps Deps) (*App, error) {
 		Life:        lifeEngine,
 		News:        newsCollector,
 		Compaction:  compactionWorker,
+		Memory:      memoryWorker,
 		CharacterID: deps.Config.Character.ID,
 		BufferSize:  chat.BufferSize,
 		Retention:   chat.Retention,
@@ -188,6 +217,7 @@ func New(deps Deps) (*App, error) {
 		Service: service, Jobs: runner, Chat: turns, Store: storage,
 		Character: composer, Mood: moodService, News: newsCollector,
 		Compaction: compactor, CompactionWorker: compactionWorker,
+		Memory: memorySearcher, MemoryWorker: memoryWorker,
 	}, nil
 }
 

@@ -27,11 +27,16 @@ type Publication struct {
 	SlotAt    time.Time
 }
 
+// вид скрытой заметки: подробности события человеку не показываются.
+const noteKind = "life"
+
 // Writer вторая дверь записи: номер выдаёт приложение, вставка идемпотентна по источнику.
 type Writer interface {
 	AppendMachineMessage(ctx context.Context, conversationID string, publication Publication) (int64, bool, error)
 	// MarkPublished закрывает событие без отдельного сообщения: оно ушло строкой остатка
 	MarkPublished(ctx context.Context, conversationID string, occurrence Occurrence) error
+	// SaveNote пишет подробности в скрытый поток; повтор по тому же источнику отклоняется
+	SaveNote(ctx context.Context, conversationID, kind, text, sourceRef string) (int64, error)
 }
 
 type Publisher struct {
@@ -54,6 +59,9 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 		if inserted && seq > 0 {
 			written++
 		}
+		if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, noteText(occurrence), SourceRef(occurrence)); err != nil {
+			return written, fmt.Errorf("note %s: %w", occurrence.EventID, err)
+		}
 	}
 	// строка остатка без единой публикации выглядела бы взятой из ниоткуда:
 	// такие события остаются непомеченными и ждут следующей попытки
@@ -70,6 +78,10 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 	}
 	if inserted && seq > 0 {
 		written++
+	}
+	// подробности остатка идут одной заметкой: строка в логе держит только первые фразы
+	if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, collapsedNote(collapsed), collapsedRef(collapsed)); err != nil {
+		return written, fmt.Errorf("note of collapsed events: %w", err)
 	}
 	// схлопнутые события закрываются без своих сообщений: иначе следующий ход
 	// опубликует их по отдельности и лимит паузы перестанет действовать
@@ -93,6 +105,20 @@ func collapsedRef(collapsed []Occurrence) string {
 		refs = append(refs, SourceRef(occurrence))
 	}
 	return "life:collapsed@" + strings.Join(refs, ",")
+}
+
+// подробности события: в лог идёт текст, а место и люди остаются в скрытой заметке.
+func noteText(occurrence Occurrence) string {
+	return detailNote(Detail{Text: occurrence.Text, Place: occurrence.PlaceSlug, Friends: occurrence.Friends})
+}
+
+// остаток получает одну заметку на все события, иначе неделя паузы забьёт блок заметок.
+func collapsedNote(collapsed []Occurrence) string {
+	texts := make([]string, 0, len(collapsed))
+	for _, occurrence := range collapsed {
+		texts = append(texts, noteText(occurrence))
+	}
+	return strings.Join(texts, "; ")
 }
 
 // в строку идёт первая фраза каждого события: подробности живут в заметках, а не в логе.
@@ -126,13 +152,15 @@ type MoodSink interface {
 	ApplyEvent(ctx context.Context, sourceRef, reason string, impact mood.Delta) (mood.State, bool, error)
 }
 
-// Engine связывает догон, настроение и публикацию в одну точку перед стартом сессии.
+// Engine связывает догон, настроение, публикацию и генерацию в одну точку перед стартом сессии.
 type Engine struct {
 	CatchUp   *Service
 	Publisher *Publisher
 	// Mood необязателен: без него события не двигают настроение.
 	Mood MoodSink
-	Log  *slog.Logger
+	// Generator необязателен: без него в тишине подробность не появляется.
+	Generator *Generator
+	Log       *slog.Logger
 }
 
 // BeforeTurn никогда не мешает переписке: сбой жизни логируется, а ход идёт дальше.
@@ -154,8 +182,13 @@ func (e *Engine) BeforeTurn(ctx context.Context, conversationID string) {
 			}
 		}
 	}
-	// публикуется всё непомеченное, включая отложенное прошлым ходом: лимит паузы
-	// применяется и к накопленному, иначе отложенные ходы обойдут его
+	e.publish(ctx, conversationID, result)
+	e.generate(ctx, conversationID)
+}
+
+// публикуется всё непомеченное, включая отложенное прошлым ходом: лимит паузы
+// применяется и к накопленному, иначе отложенные ходы обойдут его
+func (e *Engine) publish(ctx context.Context, conversationID string, result Result) {
 	pending := result.Published
 	if left, err := e.CatchUp.Pending(ctx, conversationID); err != nil {
 		e.log().Warn("pending life publications are not read", "conversation_id", conversationID, "error", err)
@@ -173,6 +206,28 @@ func (e *Engine) BeforeTurn(ctx context.Context, conversationID string) {
 		return
 	}
 	e.log().Info("life published", "conversation_id", conversationID, "messages", written, "slots", result.Slots)
+}
+
+// сгенерированная подробность влияет на настроение один раз, как авторское событие.
+func (e *Engine) generate(ctx context.Context, conversationID string) {
+	if e.Generator == nil {
+		return
+	}
+	generated, ok := e.Generator.Maybe(ctx, conversationID)
+	if !ok {
+		return
+	}
+	if e.Mood != nil {
+		impact := generated.Detail.Impact
+		if _, _, err := e.Mood.ApplyEvent(ctx, generated.Ref, generated.Detail.Text, mood.Delta{
+			Valence: impact.Valence,
+			Energy:  impact.Energy,
+			Tension: impact.Tension,
+		}); err != nil {
+			e.log().Warn("generated detail does not move the mood", "conversation_id", conversationID, "error", err)
+		}
+	}
+	e.log().Info("life detail generated", "conversation_id", conversationID)
 }
 
 func (e *Engine) log() *slog.Logger {

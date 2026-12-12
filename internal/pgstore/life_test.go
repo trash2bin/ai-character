@@ -3,13 +3,16 @@ package pgstore
 
 import (
 	"context"
+	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/ai-character/internal/life"
+	"github.com/trash2bin/ai-character/internal/mood"
 	"github.com/trash2bin/ai-character/internal/seed"
 )
 
@@ -295,6 +298,91 @@ func TestEnginePublishesBeforeTheTurn(t *testing.T) {
 	}
 	if marked == 0 {
 		t.Fatal("occurrence is not marked as published")
+	}
+}
+
+// влияние наступившего события двигает настроение один раз, а журнал ссылается на событие
+func TestEngineAppliesEventImpactOnce(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	characterID := seededMood(t, store)
+	snapshot := life.Snapshot{
+		Arcs: []life.Arc{{ID: "test-arc", Title: "Тест", Active: true}},
+		Events: []life.Event{{
+			ID: "test-event", ArcID: "test-arc", Kind: life.KindWork,
+			Text: "Во втором зале вывезли кресла.", ChancePerHour: 1, Active: true,
+			Impact: life.Impact{Valence: -0.3, Tension: 0.2},
+		}},
+	}
+	if err := store.SaveLife(ctx, snapshot); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	seedConversation(t, store, "conv-impact", 0)
+	now := time.Date(2026, 3, 4, 12, 30, 0, 0, time.UTC)
+	anchor := now.Add(-time.Hour)
+	if _, _, err := store.RecordLifeSlot(ctx, "conv-impact", life.Decision{SlotAt: anchor, Outcome: life.OutcomeNone}); err != nil {
+		t.Fatalf("anchor: %v", err)
+	}
+	engine := lifeEngine(t, store, now)
+	engine.Mood = &mood.Service{Store: store, CharacterID: characterID, Settings: mood.Settings{
+		HalfLife: time.Hour, MaxDeltaPerTurn: 0.15, JournalThreshold: 0.02,
+	}}
+
+	before, err := store.MoodState(ctx, characterID)
+	if err != nil {
+		t.Fatalf("mood before: %v", err)
+	}
+	engine.BeforeTurn(ctx, "conv-impact")
+	after, err := store.MoodState(ctx, characterID)
+	if err != nil {
+		t.Fatalf("mood after: %v", err)
+	}
+	if after.Axes.Valence >= before.Axes.Valence-1e-3 {
+		t.Fatalf("valence = %v, want it lower than %v", after.Axes.Valence, before.Axes.Valence)
+	}
+
+	changes, err := store.MoodJournal(ctx, characterID, 10)
+	if err != nil {
+		t.Fatalf("journal: %v", err)
+	}
+	events := 0
+	for _, change := range changes {
+		if change.Source != mood.SourceEvent {
+			continue
+		}
+		events++
+		if !strings.HasPrefix(change.SourceRef, "life:test-event@") {
+			t.Fatalf("source ref = %q, want a link to the event", change.SourceRef)
+		}
+		if change.Reason != "Во втором зале вывезли кресла." {
+			t.Fatalf("reason = %q, want the event text", change.Reason)
+		}
+	}
+	if events != 1 {
+		t.Fatalf("event changes = %d, want one", events)
+	}
+
+	// повторный догон того же слота не двигает настроение второй раз
+	engine.BeforeTurn(ctx, "conv-impact")
+	again, err := store.MoodState(ctx, characterID)
+	if err != nil {
+		t.Fatalf("mood after the second turn: %v", err)
+	}
+	if math.Abs(again.Axes.Valence-after.Axes.Valence) > 1e-2 {
+		t.Fatalf("valence moved from %v to %v on a repeated catch up", after.Axes.Valence, again.Axes.Valence)
+	}
+	repeated, err := store.MoodJournal(ctx, characterID, 10)
+	if err != nil {
+		t.Fatalf("journal after the second turn: %v", err)
+	}
+	repeatedEvents := 0
+	for _, change := range repeated {
+		if change.Source == mood.SourceEvent {
+			repeatedEvents++
+		}
+	}
+	if repeatedEvents != 1 {
+		t.Fatalf("event changes = %d after the repeated catch up, want one", repeatedEvents)
 	}
 }
 

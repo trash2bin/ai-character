@@ -12,3 +12,7 @@ sql:
         emit_json_tags: false
         emit_interface: false
         emit_prepared_queries: false
+        # вектор ходит текстовым литералом pgvector: лишняя зависимость не нужна
+        overrides:
+          - db_type: "vector"
+            go_type: "string"

@@ -2,23 +2,17 @@
 package life
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/trash2bin/agentygo/core"
-
-	"github.com/trash2bin/ai-character/internal/tools"
+	"github.com/trash2bin/ai-character/internal/jobs"
 )
 
 const (
 	createEventName    = "create_life_event"
 	createEventTimeout = 5_000
 )
-
-// ограничивает стоимость вложенного прогона.
-const CreateEventTurns = 5
 
 // это канон, на который модели разрешено ссылаться: выдуманная ссылка отклоняется.
 type Known struct {
@@ -53,56 +47,26 @@ type impact struct {
 	Tension float64 `json:"tension,omitempty" jsonschema:"minimum=-1,maximum=1,description=натянутость"`
 }
 
-var createEventSchema = tools.MustSchema[createEventArgs]()
-
-// собирает тул под вложенный прогон: прогон один, поэтому приём один.
-func CreateEventTool(known Known) (tools.Builder, *Collector) {
-	collector := &Collector{}
-	return func(core.SessionRef) tools.Handler {
-		return createEventHandler{known: known, collector: collector}
-	}, collector
-}
-
-type Collector struct {
-	detail Detail
-	found  bool
-}
-
-func (c *Collector) Detail() (Detail, bool) { return c.detail, c.found }
-
-type createEventHandler struct {
-	known     Known
-	collector *Collector
-}
-
-func (h createEventHandler) Def() core.ToolDef {
-	return core.ToolDef{
-		Name:          createEventName,
-		Description:   "Записать, что произошло с персонажем за это время. Если ничего не было, верни none.",
-		InputSchema:   createEventSchema,
-		TimeoutMillis: createEventTimeout,
-	}
-}
-
-func (h createEventHandler) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
-	detail, err := ParseCreateEvent(args, h.known)
-	if err != nil {
-		return nil, err
-	}
-	h.collector.detail = detail
-	h.collector.found = true
-	if detail.None {
-		return json.RawMessage(`{"ok":true,"saved":false}`), nil
-	}
-	return json.RawMessage(`{"ok":true,"saved":true}`), nil
+// Объявление тула: словарь канона проверяется до записи, поэтому выдуманная ссылка не проходит.
+func CreateEventSpec(known Known) (jobs.ResultSpec, error) {
+	return jobs.Result[createEventArgs](createEventName,
+		"Записать, что произошло с персонажем за это время. Если ничего не было, верни none.",
+		createEventTimeout, func(in createEventArgs) error {
+			_, err := detailOf(in, known)
+			return err
+		})
 }
 
 // ParseCreateEvent проверяет аргументы до записи: лишние поля и выдуманные ссылки отклоняются.
 func ParseCreateEvent(args json.RawMessage, known Known) (Detail, error) {
-	parsed, err := tools.Decode[createEventArgs](args)
+	parsed, err := jobs.Decode[createEventArgs](args)
 	if err != nil {
 		return Detail{}, fmt.Errorf("arguments are not valid: %w", err)
 	}
+	return detailOf(parsed, known)
+}
+
+func detailOf(parsed createEventArgs, known Known) (Detail, error) {
 	if parsed.None {
 		return Detail{None: true}, nil
 	}

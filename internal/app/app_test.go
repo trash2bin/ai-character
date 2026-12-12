@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
 	"github.com/trash2bin/ai-character/internal/jobs"
+	"github.com/trash2bin/ai-character/internal/life"
 	"github.com/trash2bin/ai-character/internal/seed"
 )
 
@@ -41,13 +43,23 @@ func testConfig() config.Config {
 		},
 		Jobs:      config.Jobs{MaxTurns: 2},
 		Character: config.Character{ID: "nina", PromptBytes: 12000},
+		// генерация подробности выключена: ходы в этих тестах не платят за второй прогон
+		Life: config.Life{
+			Timezone: "Europe/Moscow", MaxPublications: 3, MaxCatchUpSlots: 168,
+			GenerationTimeout: 5 * time.Second,
+		},
 	}
 }
 
 func newTestApp(t *testing.T, client llm.Client) *App {
 	t.Helper()
+	return newTestAppWith(t, testConfig(), client)
+}
+
+func newTestAppWith(t *testing.T, cfg config.Config, client llm.Client) *App {
+	t.Helper()
 	built, err := New(Deps{
-		Config: testConfig(),
+		Config: cfg,
 		Pool:   dbtest.Pool(t),
 		Log:    slog.New(slog.DiscardHandler),
 		Client: client,
@@ -323,6 +335,35 @@ func dialogMessages(history []core.Message) []core.Message {
 	return lines
 }
 
+// ищет запрос провайдеру, в котором человек сказал эту реплику.
+func findRequest(requests []llm.Request, text string) (llm.Request, bool) {
+	for _, request := range requests {
+		for _, message := range request.Messages {
+			for _, part := range message.Parts {
+				if part.Kind == "text" && strings.Contains(part.Text, text) {
+					return request, true
+				}
+			}
+		}
+	}
+	return llm.Request{}, false
+}
+
+// noteReachedThePrompt отвечает, стоит ли системное сообщение с заметкой до последней реплики человека:
+// ядро дописывает промпт после загруженной истории, поэтому порядок и есть доказательство доставки.
+func noteReachedThePrompt(request llm.Request, note string) bool {
+	system, user := -1, -1
+	for index, message := range request.Messages {
+		if message.Role == core.RoleSystem && len(message.Parts) > 0 && strings.Contains(message.Parts[0].Text, note) {
+			system = index
+		}
+		if message.Role == core.RoleUser {
+			user = index
+		}
+	}
+	return system >= 0 && system < user
+}
+
 func waitForTurn(t *testing.T, built *App, sessionID string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -488,4 +529,172 @@ func TestGatewayClientIsBuiltFromConfig(t *testing.T) {
 	if client == nil {
 		t.Fatal("gateway client is nil")
 	}
+}
+
+// подробность приходит в контекст того же хода: прогон генерации идёт до сборки промпта
+func TestQuietConversationGetsAGeneratedDetail(t *testing.T) {
+	model := &llm.ScriptedClient{Responses: []llm.Response{
+		{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{
+			Kind: "tool_call",
+			ToolCall: &core.ToolCall{
+				ID: "gen-1", Name: "create_life_event",
+				Arguments: json.RawMessage(`{"text":"Весь вечер разбирала коробки.","mood_impact":{"valence":0.1}}`),
+			},
+		}}}},
+		{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "принято"}}}},
+		{Message: core.Message{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "разбирала коробки"}}}},
+	}}
+	cfg := testConfig()
+	cfg.Life.QuietHours = 2
+	built := newTestAppWith(t, cfg, model)
+	ctx := context.Background()
+
+	turn, err := built.Chat.Send(ctx, "u-gen", "c-gen", "чем занималась")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(t, built, turn.SessionID)
+
+	notes, err := built.Store.NoteLines(ctx, turn.ConversationID, 20)
+	if err != nil {
+		t.Fatalf("note lines: %v", err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "Весь вечер разбирала коробки.") {
+		t.Fatalf("note lines = %v, want the generated detail", notes)
+	}
+	// второй прогон модели получил заметку в системном промпте этого же хода
+	requests := model.Requests
+	if len(requests) < 2 {
+		t.Fatalf("provider calls = %d, want the generation run and the turn", len(requests))
+	}
+	turnRequest, found := findRequest(requests, "чем занималась")
+	if !found {
+		t.Fatalf("the turn never reached the provider: %d calls", len(requests))
+	}
+	if !strings.Contains(turnRequest.Messages[0].Parts[0].Text, "Весь вечер разбирала коробки.") {
+		t.Fatalf("system prompt of the turn does not carry the note: %+v", turnRequest.Messages[0])
+	}
+	page, _, err := built.Store.LoadHistoryPage(ctx, turn.ConversationID, "", 50)
+	if err != nil {
+		t.Fatalf("load history page: %v", err)
+	}
+	for _, message := range page {
+		if message.Source == "machine" {
+			t.Fatalf("generated detail is published: %+v", message)
+		}
+	}
+}
+
+// модель, которая не зовёт тул, оставляет ход без заметки и без падения переписки
+func TestGenerationWithoutAToolCallLeavesNoNote(t *testing.T) {
+	model := &llm.ScriptedClient{Responses: []llm.Response{
+		spoken("сначала подумаю"),
+		spoken("и ещё подумаю"),
+		spoken("разбирала коробки"),
+	}}
+	cfg := testConfig()
+	cfg.Life.QuietHours = 2
+	built := newTestAppWith(t, cfg, model)
+	ctx := context.Background()
+
+	turn, err := built.Chat.Send(ctx, "u-silent", "c-silent", "чем занималась")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(t, built, turn.SessionID)
+
+	notes, err := built.Store.NoteLines(ctx, turn.ConversationID, 20)
+	if err != nil {
+		t.Fatalf("note lines: %v", err)
+	}
+	if len(notes) != 0 {
+		t.Fatalf("note lines = %v, want none without a tool call", notes)
+	}
+	history, err := built.Store.LoadHistory(ctx, turn.ConversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("history = %d messages, want the answer to reach the dialog", len(history))
+	}
+	// прогон генерации был и упёрся в лимит турнов: иначе тест ничего не проверяет
+	generationRuns := 0
+	for _, request := range model.Requests {
+		for _, message := range request.Messages {
+			if message.Role == core.RoleSystem && strings.HasPrefix(message.Parts[0].Text, "Ты придумываешь") {
+				generationRuns++
+				break
+			}
+		}
+	}
+	if generationRuns != 1 {
+		t.Fatalf("generation runs = %d, want the job to have run and ended without a result", generationRuns)
+	}
+}
+
+// сквозной сценарий: событие выпало, опубликовано, и модель отвечает уже с заметкой
+func TestPublishedEventReachesTheAnswer(t *testing.T) {
+	model := &llm.ScriptedClient{Responses: []llm.Response{spoken("кресла вывезли, стало гулко")}}
+	built := newTestApp(t, model)
+	ctx := context.Background()
+	snapshot := life.Snapshot{
+		Arcs: []life.Arc{{ID: "turn-arc", Title: "Ремонт", Active: true}},
+		Events: []life.Event{{
+			ID: "turn-event", ArcID: "turn-arc", Kind: life.KindWork,
+			Text: "Во втором зале вывезли кресла.", PlaceSlug: "avrora",
+			ChancePerHour: 1, Active: true, TellUser: true,
+		}},
+	}
+	if err := built.Store.SaveLife(ctx, snapshot); err != nil {
+		t.Fatalf("seed life: %v", err)
+	}
+	// диалог и прошлый слот нужны до хода: пустой слот в прошлом часе даёт событию выпасть
+	if err := built.Store.CreateConversation(ctx, core.Conversation{ID: "c-life", UserID: "u-life"}); err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	anchor := life.SlotOf(time.Now(), mustLocation(t, testConfig().Life.Timezone)).Add(-time.Hour)
+	if _, _, err := built.Store.RecordLifeSlot(ctx, "c-life", life.Decision{SlotAt: anchor, Outcome: life.OutcomeNone}); err != nil {
+		t.Fatalf("anchor slot: %v", err)
+	}
+
+	turn, err := built.Chat.Send(ctx, "u-life", "c-life", "что нового дома")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	waitForTurn(t, built, turn.SessionID)
+
+	page, _, err := built.Store.LoadHistoryPage(ctx, turn.ConversationID, "", 50)
+	if err != nil {
+		t.Fatalf("load history page: %v", err)
+	}
+	published := false
+	for _, message := range page {
+		if message.Source != "machine" {
+			continue
+		}
+		published = true
+		if !strings.Contains(message.Message.Parts[0].Text, "Во втором зале вывезли кресла.") {
+			t.Fatalf("machine message = %+v", message)
+		}
+	}
+	if !published {
+		t.Fatal("event was never published")
+	}
+
+	turnRequest, found := findRequest(model.Requests, "что нового дома")
+	if !found {
+		t.Fatalf("the turn never reached the provider: %d calls", len(model.Requests))
+	}
+	if !noteReachedThePrompt(turnRequest, "Во втором зале вывезли кресла.; место: avrora") {
+		t.Fatalf("the note did not reach the prompt before the reply: %+v", turnRequest.Messages)
+	}
+}
+
+func mustLocation(t *testing.T, name string) *time.Location {
+	t.Helper()
+	location, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatalf("load location %s: %v", name, err)
+	}
+	return location
 }

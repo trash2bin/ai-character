@@ -86,6 +86,11 @@ type NewsRefresher interface {
 	MaybeRefresh(ctx context.Context)
 }
 
+// память: после хода новые реплики попадают в индекс поиска.
+type Memory interface {
+	AfterSession(ctx context.Context, conversationID string)
+}
+
 // сжатие контекста: очередь реплики на время прогона и проверка после хода.
 type Compaction interface {
 	Await(ctx context.Context, conversationID string) error
@@ -150,6 +155,7 @@ type Service struct {
 	Life        Life
 	News        NewsRefresher
 	Compaction  Compaction
+	Memory      Memory
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
@@ -440,9 +446,12 @@ func (s *Service) drain(sessionID, conversationID string, buf *buffer, events <-
 		buf.publish(event)
 	}
 	buf.close()
-	// ответ уже доставлен: сжатие идёт после хода и никого не задерживает
+	// ответ уже доставлен: сжатие и индексация идут после хода и никого не задерживают
 	if s.Compaction != nil {
 		s.Compaction.AfterSession(context.WithoutCancel(context.Background()), conversationID)
+	}
+	if s.Memory != nil {
+		s.Memory.AfterSession(context.WithoutCancel(context.Background()), conversationID)
 	}
 	// накопленные за время хода реплики получают ответ сразу после него
 	s.flush(background(context.Background()), conversationID)

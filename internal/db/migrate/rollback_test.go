@@ -15,8 +15,9 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 
 	exists := func(table string) bool {
 		var found *string
-		// имя без схемы: пул смотрит только в схему теста, а не в public
-		if err := pool.QueryRow(ctx, "select to_regclass($1)::text", table).Scan(&found); err != nil {
+		// имя проверяется в схеме теста: public в поиске виден только расширению vector
+		probe := "select to_regclass(format('%I.%I', current_schema(), $1::text))::text"
+		if err := pool.QueryRow(ctx, probe, table).Scan(&found); err != nil {
 			t.Fatalf("check %s: %v", table, err)
 		}
 		return found != nil
@@ -30,6 +31,12 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	if !exists("character_rules") || !exists("pending_messages") {
 		t.Fatal("migrations did not create the rules and queue tables")
 	}
+	if !exists("life_generation") {
+		t.Fatal("migrations did not create the life generation journal")
+	}
+	if !exists("memory_facts") || !exists("memory_fact_history") || !exists("memory_index") {
+		t.Fatal("migrations did not create the memory tables")
+	}
 
 	if _, err := migrate.Down(ctx, pool); err != nil {
 		t.Fatalf("down: %v", err)
@@ -37,7 +44,8 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	tables := []string{
 		"news_items", "news_sources", "news_source_state", "city_places", "conversation_news",
 		"conversation_notes", "conversation_summaries", "compaction_runs",
-		"character_rules", "pending_messages",
+		"character_rules", "pending_messages", "life_generation",
+		"memory_facts", "memory_fact_history", "memory_index",
 	}
 	for _, table := range tables {
 		if exists(table) {
@@ -49,10 +57,10 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-	if version < 6 {
-		t.Fatalf("version = %d, want the news schema back", version)
+	if version < 10 {
+		t.Fatalf("version = %d, want the memory schema back", version)
 	}
-	for _, table := range []string{"news_items", "conversation_notes", "conversation_summaries", "compaction_runs"} {
+	for _, table := range []string{"news_items", "conversation_notes", "conversation_summaries", "compaction_runs", "memory_index"} {
 		if !exists(table) {
 			t.Fatalf("%s is missing after the second up", table)
 		}

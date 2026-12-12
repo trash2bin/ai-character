@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -303,4 +304,153 @@ func (s *Store) PendingLifeOccurrences(ctx context.Context, conversationID strin
 		})
 	}
 	return occurrences, nil
+}
+
+// ClaimLifeGeneration занимает слот: строка создаётся первой, поэтому конкурентный ход прогон не повторит.
+func (s *Store) ClaimLifeGeneration(ctx context.Context, conversationID string, slot time.Time) (bool, error) {
+	claimed, err := s.q.ClaimLifeGeneration(ctx, sqlcdb.ClaimLifeGenerationParams{
+		ConversationID: conversationID,
+		SlotAt:         pgtype.Timestamptz{Time: slot, Valid: true},
+	})
+	if err != nil {
+		return false, fmt.Errorf("claim life generation %s: %w", slot, err)
+	}
+	return claimed > 0, nil
+}
+
+// CloseLifeGeneration пишет заметку и исход попытки одной транзакцией: заметка без строки журнала
+// или строка без заметки не остаются даже при падении процесса.
+func (s *Store) CloseLifeGeneration(ctx context.Context, conversationID string, slot time.Time, outcome life.GenerationOutcome, reason, noteText, noteRef string) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin life generation close: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := sqlcdb.New(tx)
+	seq, err := insertNote(ctx, q, conversationID, detailNoteKind, noteText, noteRef)
+	if err != nil {
+		return 0, err
+	}
+	closed, err := q.FinishLifeGeneration(ctx, sqlcdb.FinishLifeGenerationParams{
+		ConversationID: conversationID,
+		SlotAt:         pgtype.Timestamptz{Time: slot, Valid: true},
+		Outcome:        string(outcome),
+		Reason:         reason,
+		NoteSeq:        pgtype.Int8{Int64: seq, Valid: seq > 0},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("finish life generation %s: %w", slot, err)
+	}
+	if closed == 0 {
+		return 0, fmt.Errorf("life generation %s was not claimed", slot)
+	}
+	if seq > 0 {
+		if err := q.TouchConversation(ctx, sqlcdb.TouchConversationParams{ID: conversationID, UpdatedAtMs: time.Now().UnixMilli()}); err != nil {
+			return 0, fmt.Errorf("touch conversation: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit life generation close: %w", err)
+	}
+	return seq, nil
+}
+
+// заметка о подробности: вид отличается от канонной заметки события.
+const detailNoteKind = "detail"
+
+// insertNote выдаёт номер из общего счётчика; пустой текст оставляет попытку без заметки.
+func insertNote(ctx context.Context, q *sqlcdb.Queries, conversationID, kind, text, sourceRef string) (int64, error) {
+	if strings.TrimSpace(text) == "" {
+		return 0, nil
+	}
+	seq, err := nextSeq(ctx, q, conversationID)
+	if err != nil {
+		return 0, err
+	}
+	_, err = q.InsertNote(ctx, sqlcdb.InsertNoteParams{
+		ConversationID: conversationID,
+		Seq:            seq,
+		Kind:           kind,
+		Text:           text,
+		SourceRef:      pgtype.Text{String: sourceRef, Valid: sourceRef != ""},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// тот же источник уже записан: номер берётся у существующей заметки
+		existing, err := q.NoteSeqBySource(ctx, sqlcdb.NoteSeqBySourceParams{
+			ConversationID: conversationID, SourceRef: pgtype.Text{String: sourceRef, Valid: true},
+		})
+		if err != nil {
+			return 0, fmt.Errorf("note seq by source: %w", err)
+		}
+		return existing, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("insert note: %w", err)
+	}
+	return seq, nil
+}
+
+// друзья наступившего события: битый список это сбой данных, а не повод выбросить друга молча.
+func friendsOf(raw []byte) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var friends []string
+	if err := json.Unmarshal(raw, &friends); err != nil {
+		return nil, fmt.Errorf("decode friends: %w", err)
+	}
+	return friends, nil
+}
+
+// LifeCanon собирает то, на что модели разрешено ссылаться при генерации подробности.
+func (s *Store) LifeCanon(ctx context.Context, characterID, conversationID string) (life.Canon, error) {
+	profile, err := s.Character(ctx, characterID)
+	if err != nil {
+		return life.Canon{}, err
+	}
+	places, err := s.CityPlaces(ctx)
+	if err != nil {
+		return life.Canon{}, err
+	}
+	friends, err := s.Friends(ctx, characterID)
+	if err != nil {
+		return life.Canon{}, err
+	}
+	rows, err := s.q.ListRecentLifeOccurrences(ctx, sqlcdb.ListRecentLifeOccurrencesParams{
+		ConversationID: conversationID, Limit: life.CanonEvents,
+	})
+	if err != nil {
+		return life.Canon{}, fmt.Errorf("list recent life occurrences: %w", err)
+	}
+	canon := life.Canon{
+		Character: strings.TrimSpace(profile.Name + ", " + profile.Job),
+		Places:    make([]life.Place, 0, len(places)),
+		Friends:   make([]life.Friend, 0, len(friends)),
+		Events:    make([]life.Occurrence, 0, len(rows)),
+	}
+	for _, place := range places {
+		canon.Places = append(canon.Places, life.Place{Slug: place.ID, Name: place.Name})
+	}
+	for _, friend := range friends {
+		if friend.Archived {
+			continue
+		}
+		canon.Friends = append(canon.Friends, life.Friend{Slug: friend.Slug, Name: friend.Name})
+	}
+	// прошлые события идут от старых к новым: так модель видит порядок, а не список
+	for index := len(rows) - 1; index >= 0; index-- {
+		row := rows[index]
+		friends, err := friendsOf(row.FriendSlugs)
+		if err != nil {
+			return life.Canon{}, fmt.Errorf("occurrence %s: %w", row.EventID, err)
+		}
+		canon.Events = append(canon.Events, life.Occurrence{
+			EventID:   row.EventID,
+			SlotAt:    row.SlotAt.Time,
+			Text:      row.Text,
+			PlaceSlug: row.PlaceSlug.String,
+			Friends:   friends,
+		})
+	}
+	return canon, nil
 }

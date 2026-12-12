@@ -83,3 +83,24 @@ select id, arc_id, kind, text, place_slug, news_topic, friend_slugs, mood_impact
        tell_user, chance_per_hour, min_gap_hours, active
 from life_events
 order by id;
+
+-- name: ClaimLifeGeneration :execrows
+insert into life_generation (conversation_id, slot_at, outcome, reason)
+values ($1, $2, 'in_progress', '')
+on conflict (conversation_id, slot_at) do nothing;
+
+-- name: FinishLifeGeneration :execrows
+update life_generation
+set outcome = $3, reason = $4, note_seq = $5
+where conversation_id = $1 and slot_at = $2 and outcome = 'in_progress';
+
+-- name: NoteSeqBySource :one
+select seq from conversation_notes where conversation_id = $1 and source_ref = $2;
+
+-- name: ListRecentLifeOccurrences :many
+select o.event_id, o.slot_at, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact, e.tell_user
+from life_occurrences o
+         join life_events e on e.id = o.event_id
+where o.conversation_id = $1
+order by o.slot_at desc
+limit $2;

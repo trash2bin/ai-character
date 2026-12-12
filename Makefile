@@ -129,3 +129,15 @@ check: fmt vet test lint ## всё перед коммитом
 .PHONY: clean
 clean: ## убрать артефакты
 	rm -rf bin cover.out
+
+.PHONY: reindex-lore
+reindex-lore: ## переиндексировать лор мира для поиска
+	@set -a; [ -f .env ] && . ./.env; set +a; $(GO) run ./cmd/reindex
+
+.PHONY: probe-embeddings
+probe-embeddings: ## показать модели эмбеддингов провайдера и их размерность
+	@set -a; [ -f .env ] && . ./.env; set +a; $(GO) run ./cmd/reindex -probe
+
+.PHONY: memory-search
+memory-search: ## проверить поиск: make memory-search USER=<id> Q="что вспомнить"
+	@set -a; [ -f .env ] && . ./.env; set +a; $(GO) run ./cmd/reindex -query "$(Q)" -user "$(USER)"

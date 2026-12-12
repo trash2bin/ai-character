@@ -40,6 +40,8 @@ type Config struct {
 	Life       Life
 	Mood       Mood
 	News       News
+	Embedding  Embedding
+	Memory     Memory
 	// инструменты приёмки обслуживаются только при включённом флаге
 	Admin bool
 }
@@ -97,10 +99,11 @@ type Character struct {
 
 // жизнь персонажа: слот это час в таймзоне города, догон ограничен лимитом публикаций.
 type Life struct {
-	Timezone        string
-	MaxPublications int
-	QuietHours      int
-	MaxCatchUpSlots int
+	Timezone          string
+	MaxPublications   int
+	QuietHours        int
+	MaxCatchUpSlots   int
+	GenerationTimeout time.Duration
 }
 
 type Mood struct {
@@ -118,6 +121,23 @@ type News struct {
 	MaxItems   int
 	Candidates int
 	RetryAfter time.Duration
+}
+
+// память: провайдер эмбеддингов один, модель пустая выключает поиск по индексу.
+type Embedding struct {
+	BaseURL string
+	APIKey  Secret
+	Model   string
+	Dims    int
+	Timeout time.Duration
+}
+
+type Memory struct {
+	MaxCallsPerSession int
+	MaxFacts           int
+	SearchLimit        int
+	MinSimilarity      float64
+	EpisodeMessages    int
 }
 
 type Compaction struct {
@@ -207,10 +227,11 @@ func Load(lookup Lookup) (Config, error) {
 			PromptBytes: r.integer("PROMPT_MAX_BYTES", 12000),
 		},
 		Life: Life{
-			Timezone:        r.str("LIFE_TIMEZONE", "Europe/Moscow"),
-			MaxPublications: r.integer("LIFE_MAX_PUBLICATIONS", 3),
-			QuietHours:      r.integer("LIFE_QUIET_HOURS", 2),
-			MaxCatchUpSlots: r.integer("LIFE_MAX_CATCHUP_SLOTS", 168),
+			Timezone:          r.str("LIFE_TIMEZONE", "Europe/Moscow"),
+			MaxPublications:   r.integer("LIFE_MAX_PUBLICATIONS", 3),
+			QuietHours:        r.integer("LIFE_QUIET_HOURS", 2),
+			MaxCatchUpSlots:   r.integer("LIFE_MAX_CATCHUP_SLOTS", 168),
+			GenerationTimeout: r.duration("LIFE_GENERATION_TIMEOUT", 20*time.Second),
 		},
 		Mood: Mood{
 			HalfLife:           r.duration("MOOD_HALF_LIFE", 12*time.Hour),
@@ -226,6 +247,20 @@ func Load(lookup Lookup) (Config, error) {
 			MaxItems:   r.integer("NEWS_MAX_ITEMS", 50),
 			Candidates: r.integer("NEWS_CANDIDATES", 200),
 			RetryAfter: r.duration("NEWS_RETRY_AFTER", 5*time.Minute),
+		},
+		Embedding: Embedding{
+			BaseURL: r.str("EMBEDDING_BASE_URL", ""),
+			APIKey:  Secret(r.str("EMBEDDING_API_KEY", "")),
+			Model:   r.str("EMBEDDING_MODEL", ""),
+			Dims:    r.integer("EMBEDDING_DIMS", 1536),
+			Timeout: r.duration("EMBEDDING_TIMEOUT", 15*time.Second),
+		},
+		Memory: Memory{
+			MaxCallsPerSession: r.integer("MEMORY_MAX_CALLS_PER_SESSION", 5),
+			MaxFacts:           r.integer("MEMORY_MAX_FACTS", 50),
+			SearchLimit:        r.integer("MEMORY_SEARCH_LIMIT", 5),
+			MinSimilarity:      r.float("MEMORY_MIN_SIMILARITY", 0.25),
+			EpisodeMessages:    r.integer("MEMORY_EPISODE_MESSAGES", 6),
 		},
 		Admin: r.boolean("ADMIN_MODE", false),
 		Budget: Budget{
@@ -243,6 +278,7 @@ func Load(lookup Lookup) (Config, error) {
 
 	r.check(len([]byte(cfg.Auth.SignKey.Value())) >= 32, "AUTH_SIGN_KEY must be at least 32 bytes")
 	r.check(cfg.HTTP.ShutdownTimeout > 0, "HTTP_SHUTDOWN_TIMEOUT must be positive")
+	r.check(cfg.Life.GenerationTimeout > 0, "LIFE_GENERATION_TIMEOUT must be positive")
 	r.check(cfg.HTTP.ReadyTimeout > 0, "HTTP_READY_TIMEOUT must be positive")
 	r.check(cfg.HTTP.BodyLimit > 0, "HTTP_MAX_BODY_BYTES must be positive")
 	r.check(cfg.LLM.Timeout > 0, "LLM_TIMEOUT must be positive")
@@ -261,7 +297,7 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Character.ID != "", "CHARACTER_ID must not be empty")
 	r.check(cfg.Character.PromptBytes > 0, "PROMPT_MAX_BYTES must be positive")
 	r.check(cfg.Life.MaxPublications > 0, "LIFE_MAX_PUBLICATIONS must be positive")
-	r.check(cfg.Life.QuietHours > 0, "LIFE_QUIET_HOURS must be positive")
+	r.check(cfg.Life.QuietHours >= 0, "LIFE_QUIET_HOURS must not be negative")
 	r.check(cfg.Life.MaxCatchUpSlots > 0 && cfg.Life.MaxCatchUpSlots <= 24*30, "LIFE_MAX_CATCHUP_SLOTS must be positive and at most a month of hours")
 	if _, err := time.LoadLocation(cfg.Life.Timezone); err != nil {
 		r.check(false, "LIFE_TIMEZONE must be a known IANA zone")
@@ -277,6 +313,25 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.News.MaxItems > 0, "NEWS_MAX_ITEMS must be positive")
 	r.check(cfg.News.Candidates >= cfg.News.Limit, "NEWS_CANDIDATES must not be smaller than NEWS_LIMIT")
 	r.check(cfg.News.RetryAfter >= 0, "NEWS_RETRY_AFTER must not be negative")
+	// провайдер эмбеддингов по умолчанию тот же, что у модели: ключ и адрес совпадают
+	if cfg.Embedding.BaseURL == "" {
+		cfg.Embedding.BaseURL = cfg.LLM.BaseURL
+	}
+	if cfg.Embedding.APIKey == "" {
+		cfg.Embedding.APIKey = cfg.LLM.APIKey
+	}
+	if cfg.Embedding.Model != "" {
+		r.check(cfg.Embedding.Dims > 0, "EMBEDDING_DIMS must be positive")
+		r.check(cfg.Embedding.Timeout > 0, "EMBEDDING_TIMEOUT must be positive")
+		if u, err := url.Parse(cfg.Embedding.BaseURL); err == nil {
+			r.check(u.Scheme != "" && u.Host != "", "EMBEDDING_BASE_URL must be absolute")
+		}
+	}
+	r.check(cfg.Memory.MaxCallsPerSession > 0, "MEMORY_MAX_CALLS_PER_SESSION must be positive")
+	r.check(cfg.Memory.MaxFacts > 0, "MEMORY_MAX_FACTS must be positive")
+	r.check(cfg.Memory.SearchLimit > 0 && cfg.Memory.SearchLimit <= 20, "MEMORY_SEARCH_LIMIT must be within 1..20")
+	r.check(cfg.Memory.MinSimilarity >= -1 && cfg.Memory.MinSimilarity <= 1, "MEMORY_MIN_SIMILARITY must be within -1..1")
+	r.check(cfg.Memory.EpisodeMessages > 1, "MEMORY_EPISODE_MESSAGES must be greater than one")
 	r.check(thinkingLevels[cfg.Budget.Thinking], "BUDGET_THINKING must be one of minimal, low, medium, high, max")
 	if u, err := url.Parse(cfg.LLM.BaseURL); err == nil {
 		r.check(u.Scheme != "" && u.Host != "", "LLM_BASE_URL must be absolute")

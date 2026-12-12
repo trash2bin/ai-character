@@ -225,3 +225,38 @@ func TestLoadReadsReasoningPrice(t *testing.T) {
 		t.Fatal("negative reasoning price is accepted")
 	}
 }
+
+func TestLoadReadsGenerationTimeout(t *testing.T) {
+	pairs := valid()
+	pairs["LIFE_GENERATION_TIMEOUT"] = "7s"
+	cfg, err := Load(lookupFrom(pairs))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Life.GenerationTimeout != 7*time.Second {
+		t.Fatalf("generation timeout = %v, want 7s", cfg.Life.GenerationTimeout)
+	}
+
+	pairs["LIFE_GENERATION_TIMEOUT"] = "0s"
+	if _, err := Load(lookupFrom(pairs)); err == nil {
+		t.Fatal("zero generation timeout is accepted")
+	}
+}
+
+// ноль часов тишины это выключатель генерации, а не ошибка настройки
+func TestLoadAcceptsZeroQuietHours(t *testing.T) {
+	pairs := valid()
+	pairs["LIFE_QUIET_HOURS"] = "0"
+	cfg, err := Load(lookupFrom(pairs))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Life.QuietHours != 0 {
+		t.Fatalf("quiet hours = %d, want zero", cfg.Life.QuietHours)
+	}
+
+	pairs["LIFE_QUIET_HOURS"] = "-1"
+	if _, err := Load(lookupFrom(pairs)); err == nil {
+		t.Fatal("negative quiet hours are accepted")
+	}
+}

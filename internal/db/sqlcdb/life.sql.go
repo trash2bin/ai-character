@@ -11,6 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimLifeGeneration = `-- name: ClaimLifeGeneration :execrows
+insert into life_generation (conversation_id, slot_at, outcome, reason)
+values ($1, $2, 'in_progress', '')
+on conflict (conversation_id, slot_at) do nothing
+`
+
+type ClaimLifeGenerationParams struct {
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimLifeGeneration(ctx context.Context, arg ClaimLifeGenerationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimLifeGeneration, arg.ConversationID, arg.SlotAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishLifeGeneration = `-- name: FinishLifeGeneration :execrows
+update life_generation
+set outcome = $3, reason = $4, note_seq = $5
+where conversation_id = $1 and slot_at = $2 and outcome = 'in_progress'
+`
+
+type FinishLifeGenerationParams struct {
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+	Outcome        string
+	Reason         string
+	NoteSeq        pgtype.Int8
+}
+
+func (q *Queries) FinishLifeGeneration(ctx context.Context, arg FinishLifeGenerationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishLifeGeneration,
+		arg.ConversationID,
+		arg.SlotAt,
+		arg.Outcome,
+		arg.Reason,
+		arg.NoteSeq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertLifeOccurrence = `-- name: InsertLifeOccurrence :execrows
 insert into life_occurrences (event_id, conversation_id, slot_at)
 values ($1, $2, $3)
@@ -339,6 +386,60 @@ func (q *Queries) ListPendingLifeOccurrences(ctx context.Context, arg ListPendin
 	return items, nil
 }
 
+const listRecentLifeOccurrences = `-- name: ListRecentLifeOccurrences :many
+select o.event_id, o.slot_at, e.text, e.place_slug, e.news_topic, e.friend_slugs, e.mood_impact, e.tell_user
+from life_occurrences o
+         join life_events e on e.id = o.event_id
+where o.conversation_id = $1
+order by o.slot_at desc
+limit $2
+`
+
+type ListRecentLifeOccurrencesParams struct {
+	ConversationID string
+	Limit          int32
+}
+
+type ListRecentLifeOccurrencesRow struct {
+	EventID     string
+	SlotAt      pgtype.Timestamptz
+	Text        string
+	PlaceSlug   pgtype.Text
+	NewsTopic   pgtype.Text
+	FriendSlugs []byte
+	MoodImpact  []byte
+	TellUser    bool
+}
+
+func (q *Queries) ListRecentLifeOccurrences(ctx context.Context, arg ListRecentLifeOccurrencesParams) ([]ListRecentLifeOccurrencesRow, error) {
+	rows, err := q.db.Query(ctx, listRecentLifeOccurrences, arg.ConversationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentLifeOccurrencesRow
+	for rows.Next() {
+		var i ListRecentLifeOccurrencesRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.SlotAt,
+			&i.Text,
+			&i.PlaceSlug,
+			&i.NewsTopic,
+			&i.FriendSlugs,
+			&i.MoodImpact,
+			&i.TellUser,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markLifeOccurrencePublished = `-- name: MarkLifeOccurrencePublished :exec
 update life_occurrences
 set published = true
@@ -356,6 +457,22 @@ type MarkLifeOccurrencePublishedParams struct {
 func (q *Queries) MarkLifeOccurrencePublished(ctx context.Context, arg MarkLifeOccurrencePublishedParams) error {
 	_, err := q.db.Exec(ctx, markLifeOccurrencePublished, arg.EventID, arg.ConversationID, arg.SlotAt)
 	return err
+}
+
+const noteSeqBySource = `-- name: NoteSeqBySource :one
+select seq from conversation_notes where conversation_id = $1 and source_ref = $2
+`
+
+type NoteSeqBySourceParams struct {
+	ConversationID string
+	SourceRef      pgtype.Text
+}
+
+func (q *Queries) NoteSeqBySource(ctx context.Context, arg NoteSeqBySourceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, noteSeqBySource, arg.ConversationID, arg.SourceRef)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
 }
 
 const upsertLifeArc = `-- name: UpsertLifeArc :exec

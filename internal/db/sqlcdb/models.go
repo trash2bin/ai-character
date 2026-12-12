@@ -198,6 +198,15 @@ type LifeEvent struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type LifeGeneration struct {
+	ConversationID string
+	SlotAt         pgtype.Timestamptz
+	Outcome        string
+	Reason         string
+	NoteSeq        pgtype.Int8
+	CreatedAt      pgtype.Timestamptz
+}
+
 type LifeOccurrence struct {
 	EventID        string
 	ConversationID string
@@ -215,6 +224,44 @@ type LifeSlot struct {
 	EventID        pgtype.Text
 	Reason         string
 	CreatedAt      pgtype.Timestamptz
+}
+
+type MemoryFact struct {
+	ID                 int64
+	UserID             string
+	SubjectKind        string
+	SubjectRef         pgtype.Text
+	Property           string
+	Value              string
+	Importance         int16
+	SourceConversation string
+	SourceSeq          int64
+	Status             string
+	SupersededBy       pgtype.Int8
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type MemoryFactHistory struct {
+	ID        int64
+	FactID    int64
+	Action    string
+	Actor     string
+	Snapshot  []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+type MemoryIndex struct {
+	ID        int64
+	Kind      string
+	RefID     string
+	UserID    pgtype.Text
+	Text      string
+	Embedding string
+	Model     string
+	Dims      int32
+	Active    bool
+	UpdatedAt pgtype.Timestamptz
 }
 
 type Message struct {

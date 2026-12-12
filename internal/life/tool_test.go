@@ -4,8 +4,6 @@ package life
 import (
 	"encoding/json"
 	"testing"
-
-	"github.com/trash2bin/agentygo/core"
 )
 
 func known() Known {
@@ -76,18 +74,23 @@ func TestCreateEventRejectsImpactOutsideRange(t *testing.T) {
 	}
 }
 
-func TestCreateEventToolCollectsTheDetail(t *testing.T) {
-	builder, collector := CreateEventTool(known())
-	handler := builder(agentRef())
-	if handler.Def().Name != createEventName {
-		t.Fatalf("tool name = %q", handler.Def().Name)
+// объявление тула совпадает с проверкой: вызов проходит через ту же схему, что видит модель
+func TestCreateEventSpecDeclaresTheSameCheck(t *testing.T) {
+	spec, err := CreateEventSpec(known())
+	if err != nil {
+		t.Fatalf("spec: %v", err)
 	}
-	if _, err := handler.Execute(t.Context(), json.RawMessage(`{"text":"Было.","place":"dvor"}`)); err != nil {
-		t.Fatalf("execute: %v", err)
+	if spec.Name != createEventName || spec.TimeoutMillis != createEventTimeout {
+		t.Fatalf("spec = %+v", spec)
 	}
-	detail, found := collector.Detail()
-	if !found || detail.Place != "dvor" {
-		t.Fatalf("detail = %+v, found %t", detail, found)
+	if err := spec.Validate(json.RawMessage(`{"text":"Было.","place":"dvor"}`)); err != nil {
+		t.Fatalf("valid call rejected: %v", err)
+	}
+	if err := spec.Validate(json.RawMessage(`{"text":"Было.","place":"mars"}`)); err == nil {
+		t.Fatal("invented place accepted")
+	}
+	if err := spec.Validate(json.RawMessage(`{"text":"Было.","extra":1}`)); err == nil {
+		t.Fatal("extra field accepted")
 	}
 }
 
@@ -100,7 +103,11 @@ func TestCreateEventSchemaComesFromTheArguments(t *testing.T) {
 			Minimum  float64 `json:"minimum"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(createEventSchema, &schema); err != nil {
+	spec, err := CreateEventSpec(known())
+	if err != nil {
+		t.Fatalf("spec: %v", err)
+	}
+	if err := json.Unmarshal(spec.Schema, &schema); err != nil {
 		t.Fatalf("decode schema: %v", err)
 	}
 	if schema.AdditionalProperties {
@@ -112,8 +119,4 @@ func TestCreateEventSchemaComesFromTheArguments(t *testing.T) {
 	if _, ok := schema.Properties["mood_impact"]; !ok {
 		t.Fatal("schema lost the mood impact")
 	}
-}
-
-func agentRef() core.SessionRef {
-	return core.SessionRef{UserID: "u1", ConversationID: "c1", SessionID: "s1"}
 }

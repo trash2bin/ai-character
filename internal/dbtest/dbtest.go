@@ -49,7 +49,9 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	// public нужен только расширению vector: оно ставится в базу один раз, а тип должен быть
+	// виден из схемы теста; таблицы миграции создают в первой схеме поиска
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ", public"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatalf("connect to the test schema: %v", err)

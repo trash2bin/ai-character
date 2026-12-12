@@ -12,6 +12,8 @@ type fakeWriter struct {
 	messages []Publication
 	seen     map[string]bool
 	marked   []string
+	notes    []string
+	noteRefs []string
 }
 
 func newFakeWriter() *fakeWriter {
@@ -25,6 +27,12 @@ func (f *fakeWriter) AppendMachineMessage(_ context.Context, _ string, publicati
 	f.seen[publication.SourceRef] = true
 	f.messages = append(f.messages, publication)
 	return int64(len(f.messages)), true, nil
+}
+
+func (f *fakeWriter) SaveNote(_ context.Context, _ string, _ string, text, sourceRef string) (int64, error) {
+	f.notes = append(f.notes, text)
+	f.noteRefs = append(f.noteRefs, sourceRef)
+	return int64(len(f.notes)), nil
 }
 
 func (f *fakeWriter) MarkPublished(_ context.Context, _ string, occurrence Occurrence) error {
@@ -146,5 +154,64 @@ func TestCollapsedEventsAreMarkedWithoutTheirOwnMessages(t *testing.T) {
 	}
 	if len(writer.marked) != 2 {
 		t.Fatalf("marked %v, want the two collapsed events", writer.marked)
+	}
+}
+
+// подробности события уходят в скрытую заметку со ссылкой на источник
+func TestPublishWritesNoteWithDetails(t *testing.T) {
+	writer := newFakeWriter()
+	publisher := &Publisher{Store: writer}
+	event := occurrence("a", "2026-03-04T10:00:00Z", "Вывезли кресла. Стало гулко.")
+	event.PlaceSlug = "avrora"
+	event.Friends = []string{"marina", "olya"}
+
+	if _, err := publisher.Publish(context.Background(), "conv-1", []Occurrence{event}, nil); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(writer.notes) != 1 {
+		t.Fatalf("notes = %v, want one", writer.notes)
+	}
+	note := writer.notes[0]
+	for _, part := range []string{"Вывезли кресла. Стало гулко.", "место: avrora", "рядом: marina, olya"} {
+		if !strings.Contains(note, part) {
+			t.Fatalf("note %q is missing %q", note, part)
+		}
+	}
+	if writer.noteRefs[0] != "life:a@2026-03-04T10:00:00Z" {
+		t.Fatalf("note ref = %q", writer.noteRefs[0])
+	}
+}
+
+// остаток получает одну заметку на все события, а в лог идёт только строка
+func TestPublishWritesOneNoteForTheCollapsedRemainder(t *testing.T) {
+	writer := newFakeWriter()
+	publisher := &Publisher{Store: writer}
+	collapsed := []Occurrence{
+		occurrence("a", "2026-03-04T10:00:00Z", "Вывезли кресла. Стало гулко."),
+		occurrence("b", "2026-03-04T11:00:00Z", "Марина принесла пылесос."),
+	}
+	if _, err := publisher.Publish(context.Background(), "conv-1", nil, collapsed); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	// публикаций не было, поэтому строка остатка не пишется и заметки тоже
+	if len(writer.notes) != 0 {
+		t.Fatalf("notes = %v, want none without a published line", writer.notes)
+	}
+
+	writer = newFakeWriter()
+	publisher = &Publisher{Store: writer}
+	first := occurrence("c", "2026-03-04T09:00:00Z", "Первый сеанс отменили.")
+	if _, err := publisher.Publish(context.Background(), "conv-1", []Occurrence{first}, collapsed); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(writer.notes) != 2 {
+		t.Fatalf("notes = %v, want one per event and one for the remainder", writer.notes)
+	}
+	remainder := writer.notes[1]
+	if !strings.Contains(remainder, "Вывезли кресла. Стало гулко.") || !strings.Contains(remainder, "Марина принесла пылесос.") {
+		t.Fatalf("remainder note = %q, want both events", remainder)
+	}
+	if writer.noteRefs[1] != collapsedRef(collapsed) {
+		t.Fatalf("remainder ref = %q", writer.noteRefs[1])
 	}
 }
