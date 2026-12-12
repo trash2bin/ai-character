@@ -162,6 +162,7 @@ func New(deps Deps) (*App, error) {
 		Prompter: composer,
 		Log:      deps.Log,
 		Meter:    metrics,
+		Busy:     busySet,
 		Settings: compactionSettings,
 	}
 	compactionWorker := &compaction.Worker{Service: compactor, Log: deps.Log}
@@ -178,6 +179,7 @@ func New(deps Deps) (*App, error) {
 		CharacterID: deps.Config.Character.ID,
 		BufferSize:  chat.BufferSize,
 		Retention:   chat.Retention,
+		QueueTick:   deps.Config.Queue.Tick,
 	}
 	return &App{
 		Service: service, Jobs: runner, Chat: turns, Store: storage,

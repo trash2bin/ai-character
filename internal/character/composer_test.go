@@ -82,3 +82,25 @@ func TestPromptSurvivesWithoutNotes(t *testing.T) {
 		t.Fatal("notes are read for an empty conversation")
 	}
 }
+
+// автогенерация имён не создаёт дублей с уже занятыми слагами
+func TestNormalizeRulesAvoidsSlugCollisions(t *testing.T) {
+	rules := normalizeRules([]Rule{
+		{Slug: "rule-1", Text: "первое", Enabled: true},
+		{Text: "второе", Enabled: true},
+		{Text: "третье", Enabled: false},
+	})
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		if seen[rule.Slug] {
+			t.Fatalf("slug %q is declared twice", rule.Slug)
+		}
+		seen[rule.Slug] = true
+	}
+	if len(rules) != 3 || rules[0].Position != 1 || rules[2].Position != 3 {
+		t.Fatalf("rules = %+v, want three rules with positions in order", rules)
+	}
+	if rules[2].Enabled {
+		t.Fatal("the disabled flag was lost")
+	}
+}

@@ -35,6 +35,7 @@ type Config struct {
 	Compaction Compaction
 	Budget     Budget
 	Jobs       Jobs
+	Queue      Queue
 	Character  Character
 	Life       Life
 	Mood       Mood
@@ -131,6 +132,10 @@ type Compaction struct {
 	Tick           time.Duration
 }
 
+type Queue struct {
+	Tick time.Duration
+}
+
 var thinkingLevels = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "max": true}
 
 type Lookup func(string) (string, bool)
@@ -191,6 +196,9 @@ func Load(lookup Lookup) (Config, error) {
 		},
 		Jobs: Jobs{
 			MaxTurns: r.integer("JOB_MAX_TURNS", 4),
+		},
+		Queue: Queue{
+			Tick: r.duration("QUEUE_TICK", 5*time.Second),
 		},
 		Character: Character{
 			ID:          r.str("CHARACTER_ID", "nina"),

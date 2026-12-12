@@ -298,12 +298,15 @@ func saveCharacterRows(ctx context.Context, q *sqlcdb.Queries, snapshot characte
 			return fmt.Errorf("save rule %s: %w", rule.Slug, err)
 		}
 	}
-	// правило, которого больше нет в каноне, уходит из таблицы: история остаётся в версии
-	if err := q.DeleteRulesNotIn(ctx, sqlcdb.DeleteRulesNotInParams{
-		CharacterID: profile.ID,
-		Slugs:       slugs,
-	}); err != nil {
-		return fmt.Errorf("drop stale rules: %w", err)
+	// правило, которого больше нет в каноне, уходит из таблицы: история остаётся в версии.
+	// nil значит, что версия записана до появления правил, и стирать их нельзя
+	if snapshot.Rules != nil {
+		if err := q.DeleteRulesNotIn(ctx, sqlcdb.DeleteRulesNotInParams{
+			CharacterID: profile.ID,
+			Slugs:       slugs,
+		}); err != nil {
+			return fmt.Errorf("drop stale rules: %w", err)
+		}
 	}
 	for _, topic := range snapshot.Topics {
 		synonyms, err := json.Marshal(topic.Synonyms)

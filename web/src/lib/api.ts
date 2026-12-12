@@ -23,16 +23,17 @@ export type Role = 'user' | 'assistant' | 'tool' | 'system';
 // source отличает событие жизни от ответа персонажа
 export type Message = { seq: number; role: Role; text: string; source?: string };
 
-export type Page = { conversation_id: string; messages: Message[]; next_cursor?: string };
+export type Page = { conversation_id: string; messages: Message[]; next_cursor?: string; queued?: string[] };
 
 export type State = {
   conversation_id: string;
   session_id: string;
   status: string;
   busy: boolean;
+  queued: number;
 };
 
-export type Turn = { conversation_id: string; session_id: string };
+export type Turn = { conversation_id: string; session_id?: string; queued?: boolean };
 
 export type EventKind =
   | 'text'

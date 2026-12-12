@@ -274,17 +274,41 @@ func TestChatTurnKeepsReplyWhenProviderFails(t *testing.T) {
 	}
 }
 
-func TestChatTurnIsRefusedWhileJobRuns(t *testing.T) {
-	built := newTestApp(t, &llm.ScriptedClient{})
-	built.Jobs.Busy.Enter("c-busy")
-	defer built.Jobs.Busy.Leave("c-busy")
+// реплика во время вложенного прогона встаёт в очередь и получает ответ после него
+func TestChatTurnWaitsWhileJobRuns(t *testing.T) {
+	model := &llm.ScriptedClient{Responses: []llm.Response{{Message: core.Message{
+		Role:  core.RoleAssistant,
+		Parts: []core.Part{{Kind: "text", Text: "ответ на очередь"}},
+	}}}}
+	built := newTestApp(t, model)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	built.Chat.QueueTick = 20 * time.Millisecond
+	go built.Chat.RunQueue(ctx)
 
-	if _, err := built.Chat.Send(context.Background(), "u-1", "c-busy", "привет"); !errors.Is(err, chat.ErrBusy) {
-		t.Fatalf("err = %v, want busy", err)
+	built.Jobs.Busy.Enter("c-busy")
+	turn, err := built.Chat.Send(ctx, "u-1", "c-busy", "привет")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !turn.Queued {
+		t.Fatalf("turn = %+v, want the reply queued", turn)
 	}
 	built.Jobs.Busy.Leave("c-busy")
-	if _, err := built.Chat.Send(context.Background(), "u-2", "c-busy", "привет"); err != nil {
-		t.Fatalf("send after the job: %v", err)
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		history, err := built.Store.LoadHistory(ctx, "c-busy")
+		if err != nil {
+			t.Fatalf("load history: %v", err)
+		}
+		if len(dialogMessages(history)) == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queued reply was not answered: %+v", dialogMessages(history))
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -404,24 +428,49 @@ func TestReplyDuringCompactionIsNotRejected(t *testing.T) {
 		t.Fatal("compaction never started")
 	}
 
-	replied := make(chan error, 1)
-	go func() {
-		_, err := built.Chat.Send(ctx, "u-compact", "c-compact", "а пока поговорим")
-		replied <- err
-	}()
-	select {
-	case err := <-replied:
-		if err != nil {
-			t.Fatalf("reply during compaction: %v", err)
-		}
-	case <-time.After(200 * time.Millisecond):
-		// ждёт сжатия: именно этого требует спека
+	// реплика во время сжатия встаёт в очередь и не держит запрос
+	turn, err := built.Chat.Send(ctx, "u-compact", "c-compact", "а пока поговорим")
+	if err != nil {
+		t.Fatalf("reply during compaction: %v", err)
+	}
+	if !turn.Queued {
+		t.Fatalf("turn = %+v, want the reply queued while compaction runs", turn)
 	}
 	close(runner.release)
 	if err := <-done; err != nil && !errors.Is(err, compaction.ErrNotNeeded) {
 		t.Fatalf("compaction: %v", err)
 	}
-	if err := <-replied; err != nil {
-		t.Fatalf("reply after compaction: %v", err)
+
+	// после сжатия очередь разбирается: реплика попадает в лог и получает ответ
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := built.Chat.State(ctx, "u-compact", "c-compact"); err != nil {
+			t.Fatalf("state: %v", err)
+		}
+		history, err := built.Store.LoadHistory(ctx, "c-compact")
+		if err != nil {
+			t.Fatalf("load history: %v", err)
+		}
+		lines := dialogMessages(history)
+		queued := 0
+		for _, line := range lines {
+			if line.Role == core.RoleUser && line.Parts[0].Text == "а пока поговорим" {
+				queued++
+			}
+		}
+		// реплика ушла из очереди в лог ровно один раз
+		if queued == 1 {
+			pending, err := built.Store.PendingCount(ctx, "c-compact")
+			if err != nil {
+				t.Fatalf("pending count: %v", err)
+			}
+			if pending == 0 {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queued reply was not answered: %+v", lines)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

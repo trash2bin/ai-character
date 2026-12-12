@@ -23,6 +23,6 @@
 
 Близкие люди:
 {{- range .Friends}}
-- {{.Name}}, {{.Age}} {{plural .Age "год" "года" "лет"}}. {{.Role}}. {{.Relation}}. {{.Met}}
+- {{.Name}}{{if .Age}}, {{.Age}} {{plural .Age "год" "года" "лет"}}{{end}}. {{.Role}}. {{.Relation}}. {{.Met}}
 {{- end}}
 {{- end}}

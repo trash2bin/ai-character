@@ -93,6 +93,8 @@ func run() error {
 
 	// сжатие простаивающих диалогов идёт отдельной горутиной и гаснет вместе с процессом
 	go built.CompactionWorker.Run(ctx)
+	// очередь реплик разбирается обходом: так она переживает перезапуск
+	go built.Chat.RunQueue(ctx)
 
 	errs := make(chan error, 1)
 	go func() {

@@ -282,6 +282,13 @@ type NewsSourceState struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type PendingMessage struct {
+	ID             int64
+	ConversationID string
+	Text           string
+	CreatedAt      pgtype.Timestamptz
+}
+
 type Plan struct {
 	UserID    string
 	Budget    []byte

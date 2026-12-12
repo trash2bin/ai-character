@@ -61,6 +61,22 @@ function storedConversationId(): string {
   return created;
 }
 
+// очередь сервера авторитетнее, но своя реплика не исчезает, пока сервер её не записал
+function reconcileQueue(local: string[], server: string[], messages: Message[]): string[] {
+  const seen = new Map<string, number>();
+  for (const text of server) seen.set(text, (seen.get(text) ?? 0) + 1);
+  for (const message of messages) {
+    if (message.role === 'user') seen.set(message.text, (seen.get(message.text) ?? 0) + 1);
+  }
+  const kept: string[] = [];
+  for (const text of local) {
+    const left = seen.get(text) ?? 0;
+    if (left > 0) seen.set(text, left - 1);
+    else kept.push(text);
+  }
+  return [...server, ...kept];
+}
+
 function mergePages(current: Message[], incoming: Message[]): Message[] {
   const bySeq = new Map<number, Message>();
   for (const message of current) bySeq.set(message.seq, message);
@@ -81,17 +97,20 @@ export function useConversation() {
   const healedRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
-  // своя реплика видна сразу: история подтвердит её только после фиксации хода
-  const [pending, setPending] = useState('');
+  // реплики, ждущие ответа: сервер отдаёт их в истории и в состоянии диалога
+  const [queued, setQueued] = useState<string[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraftState] = useState(() => readStore(draftKey) ?? '');
+  const streaming = phase === 'sending' || phase === 'waiting' || phase === 'generating';
 
   const streamRef = useRef<SessionStream | null>(null);
   const streamedRef = useRef('');
   const finishedRef = useRef(false);
   const reconnectRef = useRef(0);
   const frameRef = useRef(0);
-  const pendingRef = useRef('');
+  // поток следующего хода подхватывается из settle, а он объявлен раньше attach
+  const attachRef = useRef<(session: string, after?: string) => void>(() => undefined);
+  const sessionRef = useRef('');
 
   const setDraft = useCallback((value: string) => {
     setDraftState(value);
@@ -117,21 +136,14 @@ export function useConversation() {
     }
   }, []);
 
-  const markPending = useCallback((text: string) => {
-    pendingRef.current = text;
-    setPending(text);
-  }, []);
-
+  // история знает очередь точнее клиента: своя копия нужна только до первого ответа сервера
   const refreshLatest = useCallback(async (): Promise<Page> => {
     const page = await loadPage(conversationId);
     setMessages((current) => mergePages(current, page.messages));
     setCursor((current) => current ?? page.next_cursor);
-    // история догнала отправленную реплику: временная копия больше не нужна
-    if (pendingRef.current && page.messages.some((item) => item.role === 'user' && item.text === pendingRef.current)) {
-      markPending('');
-    }
+    setQueued((local) => reconcileQueue(local, page.queued ?? [], page.messages));
     return page;
-  }, [conversationId, markPending]);
+  }, [conversationId]);
 
   // первая реплика приходит из канона: пустой диалог не должен выглядеть брошенным
   const openDialog = useCallback(async () => {
@@ -162,13 +174,17 @@ export function useConversation() {
     }
     setStatusText('');
     setPhase((current) => (current === 'cancelled' || current === 'failed' ? current : 'idle'));
-  }, [refreshLatest]);
+    // на накопленную очередь сервер уже начал следующий ход: клиент подхватывает его
+    const state = await loadState(conversationId).catch(() => null);
+    if (state?.status === 'running' && state.session_id) attachRef.current(state.session_id);
+  }, [conversationId, refreshLatest]);
 
   const attach = useCallback(
     (session: string, after?: string) => {
       detach();
       finishedRef.current = false;
       setSessionId(session);
+      sessionRef.current = session;
       setStreamed('');
       streamedRef.current = '';
       setStatusText('');
@@ -271,6 +287,10 @@ export function useConversation() {
   );
 
   useEffect(() => {
+    attachRef.current = attach;
+  }, [attach]);
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -279,12 +299,13 @@ export function useConversation() {
         if (cancelled) return;
         setMessages(page.messages);
         setCursor(page.next_cursor);
+        setQueued(page.queued ?? []);
         setBusy(state.busy);
         if (state.status === 'running' && state.session_id) {
           attach(state.session_id);
           return;
         }
-        setPhase(state.busy ? 'busy' : 'idle');
+        setPhase(state.busy || (page.queued?.length ?? 0) > 0 ? 'busy' : 'idle');
         if (page.messages.length === 0) void openDialog();
       } catch (error) {
         if (cancelled) return;
@@ -306,50 +327,58 @@ export function useConversation() {
     };
   }, [attach, conversationId, detach, openDialog]);
 
-  // занятость снимается сама: фоновый прогон живёт вне этого экрана
+  // занятость и очередь снимаются сами: сервер начинает ход, когда освободится
   useEffect(() => {
-    if (!busy) return;
+    if (!busy && queued.length === 0) return;
     const timer = setInterval(() => {
       void loadState(conversationId)
         .then((state) => {
           setBusy(state.busy);
-          if (!state.busy) setPhase((current) => (current === 'busy' ? 'idle' : current));
+          // уже подключённый поток не переподключается: иначе текст набирается заново
+          if (state.status === 'running' && state.session_id && state.session_id !== sessionRef.current) {
+            attach(state.session_id);
+            return;
+          }
+          if (state.queued === 0 && !state.busy) {
+            void refreshLatest().catch(() => undefined);
+            setPhase((current) => (current === 'busy' ? 'idle' : current));
+          }
         })
         .catch(() => undefined);
     }, busyPoll);
     return () => clearInterval(timer);
-  }, [busy, conversationId]);
+  }, [attach, busy, conversationId, queued.length, refreshLatest]);
 
+  // реплика принимается в любой момент: занятый диалог ставит её в очередь
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || busy) return;
-      if (phase === 'sending' || phase === 'waiting' || phase === 'generating') return;
+      if (!trimmed) return;
       reconnectRef.current = 0;
       setCancelledText('');
       setServiceLines([]);
       setNotice(null);
       setDraft('');
-      markPending(trimmed);
-      setPhase('sending');
+      setQueued((current) => [...current, trimmed]);
+      if (!streaming) setPhase('sending');
       try {
         const turn = await sendMessage(conversationId, trimmed);
         await refreshLatest();
-        attach(turn.session_id);
+        if (turn.queued) {
+          // хода ещё нет: очередь ждёт, пока закончится текущая работа
+          if (!streaming) setPhase(busy ? 'busy' : 'idle');
+          return;
+        }
+        if (turn.session_id) attach(turn.session_id);
       } catch (error) {
         const api = error instanceof ApiError ? error : null;
         setNotice({ text: api?.message ?? 'реплика не отправилась', requestId: api?.requestId ?? '' });
-        markPending('');
+        setQueued((current) => current.slice(0, -1));
         setDraft(trimmed);
-        if (api?.code === 'busy') {
-          setBusy(true);
-          setPhase('busy');
-          return;
-        }
-        setPhase('failed');
+        if (!streaming) setPhase('failed');
       }
     },
-    [attach, busy, conversationId, markPending, phase, refreshLatest, setDraft],
+    [attach, busy, conversationId, refreshLatest, setDraft, streaming],
   );
 
   // приёмка: старый диалог удаляется, новый начинается с первой реплики канона
@@ -365,8 +394,7 @@ export function useConversation() {
     setStreamed('');
     streamedRef.current = '';
     setCancelledText('');
-    setPending('');
-    pendingRef.current = '';
+    setQueued([]);
     setServiceLines([]);
     setNotice(null);
     setStatusText('');
@@ -395,24 +423,24 @@ export function useConversation() {
     }
   }, [conversationId, cursor, loadingOlder]);
 
-  const streaming = phase === 'sending' || phase === 'waiting' || phase === 'generating';
-
   const visible = useMemo(() => {
     const last = messages[messages.length - 1];
     const nextSeq = (last?.seq ?? 0) + 1;
     const replySeq = nextSeq + 0.5;
-    const shown = pending ? [...messages, { seq: nextSeq, role: 'user' as const, text: pending }] : [...messages];
-    if (streamed) {
+    const shown: Message[] = [...messages];
+    const answerShown = streamed && !(last?.role === 'assistant' && last.text === streamed);
+    if (answerShown) {
       // история авторитетнее потока: уже сохранённый ответ не показывается вторым
-      if (last?.role === 'assistant' && last.text === streamed) return shown;
       shown.push({ seq: replySeq, role: 'assistant' as const, text: streamed });
-      return shown;
-    }
-    if (cancelledText && last?.text !== cancelledText) {
+    } else if (cancelledText && last?.text !== cancelledText) {
       shown.push({ seq: replySeq, role: 'assistant' as const, text: cancelledText });
     }
+    // ждущие ответа реплики стоят после ответа: сервер пишет их в лог после хода
+    queued.forEach((text, index) => {
+      shown.push({ seq: nextSeq + index, role: 'user' as const, text });
+    });
     return shown;
-  }, [cancelledText, messages, pending, streamed]);
+  }, [cancelledText, messages, queued, streamed]);
 
   return {
     conversationId,

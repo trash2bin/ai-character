@@ -119,6 +119,7 @@ func (c *Composer) SetRules(ctx context.Context, rules []Rule) (int, error) {
 
 func normalizeRules(rules []Rule) []Rule {
 	normalized := make([]Rule, 0, len(rules))
+	taken := make(map[string]bool, len(rules))
 	for _, rule := range rules {
 		text := strings.TrimSpace(rule.Text)
 		if text == "" {
@@ -126,8 +127,16 @@ func normalizeRules(rules []Rule) []Rule {
 		}
 		slug := strings.TrimSpace(rule.Slug)
 		if slug == "" {
-			slug = fmt.Sprintf("rule-%d", len(normalized)+1)
+			// номер правила не должен совпасть с уже занятым именем
+			for number := len(normalized) + 1; ; number++ {
+				candidate := fmt.Sprintf("rule-%d", number)
+				if !taken[candidate] {
+					slug = candidate
+					break
+				}
+			}
 		}
+		taken[slug] = true
 		normalized = append(normalized, Rule{
 			Slug: slug, Text: text, Enabled: rule.Enabled, Position: len(normalized) + 1,
 		})

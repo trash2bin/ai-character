@@ -186,3 +186,24 @@ func TestSecretsAreMasked(t *testing.T) {
 		t.Fatal("value accessor must return the real secret")
 	}
 }
+
+// интервал обхода очереди читается из окружения: от него зависит, как быстро ответят на реплику
+func TestLoadReadsQueueTick(t *testing.T) {
+	pairs := valid()
+	pairs["QUEUE_TICK"] = "15s"
+	cfg, err := Load(lookupFrom(pairs))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Queue.Tick != 15*time.Second {
+		t.Fatalf("queue tick = %v, want 15s", cfg.Queue.Tick)
+	}
+
+	cfg, err = Load(lookupFrom(valid()))
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.Queue.Tick != 5*time.Second {
+		t.Fatalf("default queue tick = %v, want 5s", cfg.Queue.Tick)
+	}
+}

@@ -57,6 +57,11 @@ func (d Deps) sendMessage() http.HandlerFunc {
 			WriteError(w, r, d.Log, chatError(err))
 			return
 		}
+		// реплика в очереди принята, но хода пока нет: сессии в ответе не будет
+		if turn.Queued {
+			WriteJSON(w, http.StatusAccepted, turn)
+			return
+		}
 		WriteJSON(w, http.StatusCreated, turn)
 	}
 }
@@ -187,8 +192,6 @@ func (d Deps) writeReset(r *http.Request, stream *sseWriter, sessionID string) {
 
 func chatError(err error) error {
 	switch {
-	case errors.Is(err, chat.ErrBusy):
-		return Busy("диалог занят фоновой работой")
 	case errors.Is(err, chat.ErrValidation):
 		return Validation("реплика не прошла проверку")
 	case errors.Is(err, chat.ErrNotFound):

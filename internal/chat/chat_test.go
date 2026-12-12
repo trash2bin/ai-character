@@ -40,6 +40,13 @@ func (f *fakeAgent) Start(_ context.Context, request core.StartRequest) (agent.S
 	return agent.Session{ID: "s-" + request.ConversationID, ConversationID: request.ConversationID, Events: channel}, nil
 }
 
+// число стартов под замком: обход очереди читает его из другой горутины.
+func (f *fakeAgent) starts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.started)
+}
+
 func (f *fakeAgent) Stop(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -48,12 +55,15 @@ func (f *fakeAgent) Stop(_ context.Context, sessionID string) error {
 }
 
 type fakeStore struct {
+	mu            sync.Mutex
 	conversations []core.Conversation
 	history       []core.Message
 	createErr     error
 	owner         string
 	latest        core.SessionState
 	latestErr     error
+	pending       []string
+	logged        []string
 }
 
 func (f *fakeStore) LoadConversation(_ context.Context, conversationID string) (core.Conversation, error) {
@@ -101,6 +111,71 @@ func (f *fakeStore) LoadHistory(_ context.Context, _ string) ([]core.Message, er
 	return f.history, nil
 }
 
+func (f *fakeStore) QueueReply(_ context.Context, _ string, text string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending = append(f.pending, text)
+	return int64(len(f.pending)), nil
+}
+
+func (f *fakeStore) PendingReplies(_ context.Context, _ string) ([]PendingReply, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	replies := make([]PendingReply, 0, len(f.pending))
+	for index, text := range f.pending {
+		replies = append(replies, PendingReply{ID: int64(index + 1), Text: text})
+	}
+	return replies, nil
+}
+
+// как и настоящее хранилище: ранние реплики уходят в лог, последняя остаётся в очереди.
+func (f *fakeStore) ClaimReplies(_ context.Context, _ string) (PendingReply, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pending) == 0 {
+		return PendingReply{}, false, nil
+	}
+	f.logged = append(f.logged, f.pending[:len(f.pending)-1]...)
+	last := f.pending[len(f.pending)-1]
+	f.pending = []string{last}
+	return PendingReply{ID: int64(len(f.pending)), Text: last}, true, nil
+}
+
+func (f *fakeStore) DropReply(_ context.Context, _ string, _ int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending = nil
+	return nil
+}
+
+func (f *fakeStore) PendingCount(_ context.Context, _ string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pending), nil
+}
+
+func (f *fakeStore) QueuedConversations(_ context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pending) == 0 {
+		return nil, nil
+	}
+	return []string{"c1"}, nil
+}
+
+// очередь и лог читаются под замком: обход работает в отдельной горутине.
+func (f *fakeStore) pendingTexts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.pending...)
+}
+
+func (f *fakeStore) loggedTexts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.logged...)
+}
+
 func newService(agentImpl Agent, storage Store) *Service {
 	return &Service{
 		Agent:      agentImpl,
@@ -128,23 +203,36 @@ func TestSendRejectsBadRequests(t *testing.T) {
 	}
 }
 
-func TestSendRefusesBusyConversation(t *testing.T) {
+func TestSendQueuesBusyConversation(t *testing.T) {
 	agentImpl := &fakeAgent{}
-	service := newService(agentImpl, &fakeStore{})
+	storage := &fakeStore{owner: "u1"}
+	service := newService(agentImpl, storage)
 	service.Busy.Enter("c1")
 
-	if _, err := service.Send(context.Background(), "u1", "c1", "hi"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("err = %v", err)
+	turn, err := service.Send(context.Background(), "u1", "c1", "hi")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !turn.Queued || turn.SessionID != "" {
+		t.Fatalf("turn = %+v, want a queued reply without a session", turn)
+	}
+	if pending := storage.pendingTexts(); len(pending) != 1 || pending[0] != "hi" {
+		t.Fatalf("pending = %v, want the reply in the queue", pending)
 	}
 	if len(agentImpl.started) != 0 {
 		t.Fatal("session started for a busy conversation")
 	}
 }
 
-func TestSendMapsActiveSessionToBusy(t *testing.T) {
-	service := newService(&fakeAgent{startErr: agent.ErrActiveSession}, &fakeStore{})
-	if _, err := service.Send(context.Background(), "u1", "c1", "hi"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("err = %v", err)
+func TestSendQueuesWhenSessionIsActive(t *testing.T) {
+	storage := &fakeStore{owner: "u1"}
+	service := newService(&fakeAgent{startErr: agent.ErrActiveSession}, storage)
+	turn, err := service.Send(context.Background(), "u1", "c1", "hi")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if pending := storage.pendingTexts(); !turn.Queued || len(pending) != 1 {
+		t.Fatalf("turn = %+v, pending = %v, want a queued reply", turn, pending)
 	}
 }
 

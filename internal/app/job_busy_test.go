@@ -1,10 +1,9 @@
-// Связка «вложенный прогон → занятость»: пока задача идёт, реплики не принимаются.
+// Связка «вложенный прогон → очередь»: пока задача идёт, реплики ждут ответа.
 package app
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/llm"
 
-	"github.com/trash2bin/ai-character/internal/chat"
 	"github.com/trash2bin/ai-character/internal/jobs"
 )
 
@@ -63,8 +61,12 @@ func TestNestedRunBlocksInputUntilItFinishes(t *testing.T) {
 		t.Fatal("the job never started")
 	}
 
-	if _, err := built.Chat.Send(ctx, "u-1", "c-job", "привет"); !errors.Is(err, chat.ErrBusy) {
-		t.Fatalf("err = %v, want busy", err)
+	turn, err := built.Chat.Send(ctx, "u-1", "c-job", "привет")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !turn.Queued {
+		t.Fatalf("turn = %+v, want the reply queued while the job runs", turn)
 	}
 	if !built.Jobs.Busy.Is("c-job") {
 		t.Fatal("the running job is not marked as busy")

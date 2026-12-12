@@ -300,3 +300,36 @@ func TestRulesComeLastAndSurviveTheLimit(t *testing.T) {
 		t.Fatalf("rules are not the last block: %s", prompt)
 	}
 }
+
+// отключённое правило в промпт не попадает, хотя в каноне остаётся
+func TestDisabledRuleStaysOutOfThePrompt(t *testing.T) {
+	context := fullContext()
+	context.Rules = []string{"пиши коротко"}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if strings.Contains(prompt, "не признавайся, что ты программа") {
+		t.Fatal("a disabled rule reached the prompt")
+	}
+	if !strings.Contains(prompt, "пиши коротко") {
+		t.Fatal("an enabled rule is missing")
+	}
+}
+
+// правила стоят последним блоком даже когда остальные блоки на месте
+func TestRulesAreTheLastBlock(t *testing.T) {
+	prompt, err := Build(fullContext(), 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	rules := strings.Index(prompt, "Правила, которые ты держишь")
+	notes := strings.Index(prompt, "Заметки")
+	news := strings.Index(prompt, "Новости города")
+	if rules < 0 {
+		t.Fatal("the prompt has no rules block")
+	}
+	if rules < notes || rules < news {
+		t.Fatalf("rules are not last: rules %d, notes %d, news %d", rules, notes, news)
+	}
+}

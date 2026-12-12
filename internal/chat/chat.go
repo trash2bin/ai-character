@@ -48,7 +48,9 @@ var (
 // подтверждение приёма реплики: дальше ход идёт потоком событий.
 type Turn struct {
 	ConversationID string `json:"conversation_id"`
-	SessionID      string `json:"session_id"`
+	SessionID      string `json:"session_id,omitempty"`
+	// Queued значит, что реплика принята в очередь: ход начнётся, когда закончится текущий
+	Queued bool `json:"queued,omitempty"`
 }
 
 // то, что транспорту нужно от ядра.
@@ -66,6 +68,12 @@ type Store interface {
 	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
 	SaveSessionProfile(ctx context.Context, sessionID, characterID string, version int) error
 	EnsureOpening(ctx context.Context, conversationID, text string) (StoredMessage, error)
+	QueueReply(ctx context.Context, conversationID, text string) (int64, error)
+	PendingReplies(ctx context.Context, conversationID string) ([]PendingReply, error)
+	ClaimReplies(ctx context.Context, conversationID string) (PendingReply, bool, error)
+	DropReply(ctx context.Context, conversationID string, id int64) error
+	PendingCount(ctx context.Context, conversationID string) (int, error)
+	QueuedConversations(ctx context.Context) ([]string, error)
 }
 
 // жизнь персонажа: догон и публикация событий перед стартом сессии.
@@ -99,6 +107,12 @@ type Message struct {
 	Source string `json:"source,omitempty"`
 }
 
+// реплика, ждущая ответа: номер задаёт порядок отправки.
+type PendingReply struct {
+	ID   int64
+	Text string
+}
+
 // реплика из хранилища вместе с её номером и происхождением.
 type StoredMessage struct {
 	Seq     int64
@@ -111,6 +125,8 @@ type Page struct {
 	ConversationID string    `json:"conversation_id"`
 	Messages       []Message `json:"messages"`
 	NextCursor     string    `json:"next_cursor,omitempty"`
+	// Queued это реплики, ждущие ответа: в лог они попадут только со стартом хода
+	Queued []string `json:"queued,omitempty"`
 }
 
 // состояние диалога: последняя сессия и признак занятости фоновым прогоном.
@@ -119,6 +135,8 @@ type State struct {
 	SessionID      string `json:"session_id"`
 	Status         string `json:"status"`
 	Busy           bool   `json:"busy"`
+	// Queued это число реплик, ждущих ответа: по нему клиент восстанавливает экран
+	Queued int `json:"queued"`
 }
 
 type Service struct {
@@ -135,6 +153,7 @@ type Service struct {
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
+	QueueTick   time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*record
@@ -153,15 +172,28 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	if strings.TrimSpace(text) == "" {
 		return Turn{}, fmt.Errorf("%w: text is required", ErrValidation)
 	}
-	if s.Busy != nil && s.Busy.Is(conversationID) {
-		return Turn{}, ErrBusy
-	}
 	if err := s.Store.CreateConversation(ctx, core.Conversation{ID: conversationID, UserID: userID}); err != nil {
 		if errors.Is(err, store.ErrConversationOwned) {
 			return Turn{}, fmt.Errorf("%w: conversation belongs to another user", ErrNotFound)
 		}
 		return Turn{}, fmt.Errorf("create conversation: %w", err)
 	}
+	// занятый диалог реплику не теряет: она ждёт ответа в очереди
+	if s.busy(conversationID) {
+		return s.enqueue(ctx, conversationID, text)
+	}
+	if err := s.prepare(ctx, conversationID); err != nil {
+		return Turn{}, err
+	}
+	turn, err := s.start(ctx, userID, conversationID, text)
+	if errors.Is(err, ErrBusy) {
+		return s.enqueue(ctx, conversationID, text)
+	}
+	return turn, err
+}
+
+// готовит ход: публикация жизни и новости встают в лог раньше реплик, сжатие не мешает.
+func (s *Service) prepare(ctx context.Context, conversationID string) error {
 	// публикация встаёт в лог раньше реплики, иначе переписка выглядит перевёрнутой,
 	// но только если ход действительно начнётся: иначе журнал жизни сдвинется зря
 	if s.Life != nil && !s.active(conversationID) {
@@ -174,9 +206,14 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	// реплика во время сжатия не отклоняется: она ждёт завершения прогона
 	if s.Compaction != nil {
 		if err := s.Compaction.Await(ctx, conversationID); err != nil {
-			return Turn{}, fmt.Errorf("wait for compaction: %w", err)
+			return fmt.Errorf("wait for compaction: %w", err)
 		}
 	}
+	return nil
+}
+
+// запускает ход: подготовка уже сделана, здесь только промпт и старт сессии.
+func (s *Service) start(ctx context.Context, userID, conversationID, text string) (Turn, error) {
 	prompt, version, err := s.prompt(ctx, conversationID)
 	if err != nil {
 		return Turn{}, err
@@ -214,6 +251,11 @@ func (s *Service) Send(ctx context.Context, userID, conversationID, text string)
 	return Turn{ConversationID: session.ConversationID, SessionID: session.ID}, nil
 }
 
+// признак занятого диалога: идёт ход или вложенный прогон ядра.
+func (s *Service) busy(conversationID string) bool {
+	return s.active(conversationID) || (s.Busy != nil && s.Busy.Is(conversationID))
+}
+
 // отдаёт страницу реплик диалога без служебных частей вызовов инструментов.
 func (s *Service) History(ctx context.Context, userID, conversationID, cursor string, limit int) (Page, error) {
 	if err := s.own(ctx, userID, conversationID); err != nil {
@@ -249,6 +291,16 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 			Source: stored.Source,
 		})
 	}
+	// реплики, ждущие ответа, дописываются в конец свежей страницы: в лог они попадут со стартом хода
+	if cursor == "" {
+		queued, err := s.Store.PendingReplies(ctx, conversationID)
+		if err != nil {
+			return Page{}, fmt.Errorf("load pending replies: %w", err)
+		}
+		for _, reply := range queued {
+			page.Queued = append(page.Queued, reply.Text)
+		}
+	}
 	return page, nil
 }
 
@@ -260,6 +312,12 @@ func (s *Service) State(ctx context.Context, userID, conversationID string) (Sta
 	state := State{ConversationID: conversationID}
 	if s.Busy != nil {
 		state.Busy = s.Busy.Is(conversationID)
+	}
+	// очередь считается до поиска сессии: у диалога с одной первой репликой сессий может не быть
+	state.Queued = s.queuedCount(ctx, conversationID)
+	// очередь, забытая перезапуском, разбирается на обращении клиента, не дожидаясь обхода
+	if state.Queued > 0 && !state.Busy {
+		go s.flush(background(ctx), conversationID)
 	}
 	session, err := s.Store.LatestSession(ctx, conversationID)
 	if err != nil {
@@ -385,6 +443,8 @@ func (s *Service) drain(sessionID, conversationID string, buf *buffer, events <-
 	if s.Compaction != nil {
 		s.Compaction.AfterSession(context.WithoutCancel(context.Background()), conversationID)
 	}
+	// накопленные за время хода реплики получают ответ сразу после него
+	s.flush(background(context.Background()), conversationID)
 	time.AfterFunc(s.retention(), func() {
 		s.mu.Lock()
 		delete(s.sessions, sessionID)

@@ -27,6 +27,9 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	if !exists("conversation_notes") || !exists("conversation_summaries") || !exists("compaction_runs") {
 		t.Fatal("migrations did not create the compaction tables")
 	}
+	if !exists("character_rules") || !exists("pending_messages") {
+		t.Fatal("migrations did not create the rules and queue tables")
+	}
 
 	if _, err := migrate.Down(ctx, pool); err != nil {
 		t.Fatalf("down: %v", err)
@@ -34,6 +37,7 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	tables := []string{
 		"news_items", "news_sources", "news_source_state", "city_places", "conversation_news",
 		"conversation_notes", "conversation_summaries", "compaction_runs",
+		"character_rules", "pending_messages",
 	}
 	for _, table := range tables {
 		if exists(table) {

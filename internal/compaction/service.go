@@ -13,6 +13,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/meter"
 
+	"github.com/trash2bin/ai-character/internal/busy"
 	"github.com/trash2bin/ai-character/internal/jobs"
 )
 
@@ -53,7 +54,9 @@ type Service struct {
 	Prompter Prompter
 	Log      *slog.Logger
 	// Meter необязателен: без него метрики сжатия не пишутся.
-	Meter    Meter
+	Meter Meter
+	// Busy необязателен: с ним реплика во время сжатия встаёт в очередь, а не ждёт в запросе.
+	Busy     *busy.Set
 	Settings Settings
 
 	mu      sync.Mutex
@@ -115,6 +118,11 @@ func (s *Service) Compact(ctx context.Context, conversationID, trigger string) e
 		return ErrBusy
 	}
 	defer unlockRun()
+	// диалог помечается занятым на всё сжатие: реплики встают в очередь и не ждут в запросе
+	if s.Busy != nil {
+		s.Busy.Enter(conversationID)
+		defer s.Busy.Leave(conversationID)
+	}
 
 	unlockDB, acquired, err := s.Store.TryLock(ctx, conversationID)
 	if err != nil {
@@ -273,6 +281,10 @@ func (s *Service) Rollback(ctx context.Context, conversationID string) (Summary,
 		return Summary{}, ErrBusy
 	}
 	defer unlockRun()
+	if s.Busy != nil {
+		s.Busy.Enter(conversationID)
+		defer s.Busy.Leave(conversationID)
+	}
 	unlockDB, acquired, err := s.Store.TryLock(ctx, conversationID)
 	if err != nil {
 		return Summary{}, err
