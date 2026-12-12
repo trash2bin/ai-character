@@ -5,6 +5,7 @@ import { ApiError } from '../../lib/api';
 import { CharacterCardView } from './CharacterCard';
 import { GreetingEditor } from './GreetingEditor';
 import { LifeEditor } from './LifeEditor';
+import { MemoryPanel } from './MemoryPanel';
 import { MoodCard } from './MoodCard';
 import { NewsEditor } from './NewsEditor';
 import { NewsPanel } from './NewsPanel';
@@ -40,6 +41,7 @@ export function Panel({
         <Tabs.List className="flex flex-1 flex-wrap gap-1 px-2 py-2" aria-label="Панель">
           <Tab value="character">Персонаж</Tab>
           <Tab value="mood">Настроение</Tab>
+          <Tab value="memory">Память</Tab>
           <Tab value="news">Новости</Tab>
           <Tab value="talk">Общение</Tab>
           {admin && <Tab value="admin">Админ панель</Tab>}
@@ -62,6 +64,9 @@ export function Panel({
       </Tabs.Content>
       <Tabs.Content value="mood" className="flex-1 overflow-y-auto p-4">
         <MoodCard />
+      </Tabs.Content>
+      <Tabs.Content value="memory" className="flex-1 overflow-y-auto p-4">
+        <MemoryPanel />
       </Tabs.Content>
       <Tabs.Content value="news" className="flex-1 overflow-y-auto p-4">
         <NewsPanel conversationId={conversationId ?? ''} />

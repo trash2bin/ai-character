@@ -76,6 +76,11 @@ func (s *Store) FactByID(ctx context.Context, userID string, id int64) (memory.F
 
 // WriteFact пишет факт, вытесняет заменяемый и оставляет историю одной транзакцией.
 func (s *Store) WriteFact(ctx context.Context, fact memory.Fact, replaces int64) (int64, error) {
+	return s.writeFact(ctx, fact, replaces, "model")
+}
+
+// writeFact пишет факт от модели или от человека и в одной транзакции ведёт историю и индекс.
+func (s *Store) writeFact(ctx context.Context, fact memory.Fact, replaces int64, actor string) (int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin fact: %w", err)
@@ -84,7 +89,7 @@ func (s *Store) WriteFact(ctx context.Context, fact memory.Fact, replaces int64)
 	q := sqlcdb.New(tx)
 	// заменяемый факт уходит с уникального индекса до вставки нового, иначе вставка упрётся в него
 	if replaces != 0 {
-		retired, err := q.RetireFact(ctx, replaces)
+		retired, err := q.RetireFact(ctx, sqlcdb.RetireFactParams{ID: replaces, UserID: fact.UserID})
 		if err != nil {
 			return 0, fmt.Errorf("retire fact %d: %w", replaces, err)
 		}
@@ -99,8 +104,8 @@ func (s *Store) WriteFact(ctx context.Context, fact memory.Fact, replaces int64)
 		Property:           fact.Property,
 		Value:              fact.Value,
 		Importance:         int16(fact.Importance),
-		SourceConversation: fact.Source.ConversationID,
-		SourceSeq:          fact.Source.Seq,
+		SourceConversation: optionalText(fact.Source.ConversationID),
+		SourceSeq:          optionalSeq(fact.Source.Seq),
 	})
 	if isUniqueViolation(err) {
 		return 0, memory.ErrFactConflict
@@ -110,19 +115,27 @@ func (s *Store) WriteFact(ctx context.Context, fact memory.Fact, replaces int64)
 	}
 	fact.ID = id
 	fact.Status = memory.FactActive
-	if err := insertFactHistory(ctx, q, id, "created", "model", fact); err != nil {
+	if err := insertFactHistory(ctx, q, id, "created", actor, fact); err != nil {
 		return 0, err
 	}
 	if replaces != 0 {
-		if err := q.LinkSuperseded(ctx, sqlcdb.LinkSupersededParams{ID: replaces, SupersededBy: pgtype.Int8{Int64: id, Valid: true}}); err != nil {
+		if err := q.LinkSuperseded(ctx, sqlcdb.LinkSupersededParams{
+			ID: replaces, UserID: fact.UserID, SupersededBy: pgtype.Int8{Int64: id, Valid: true},
+		}); err != nil {
 			return 0, fmt.Errorf("link superseded fact %d: %w", replaces, err)
 		}
 		replaced, err := q.FactByID(ctx, sqlcdb.FactByIDParams{ID: replaces, UserID: fact.UserID})
 		if err != nil {
 			return 0, fmt.Errorf("read superseded fact: %w", err)
 		}
-		if err := insertFactHistory(ctx, q, replaces, "superseded", "model", factOf(replaced)); err != nil {
+		if err := insertFactHistory(ctx, q, replaces, "superseded", actor, factOf(replaced)); err != nil {
 			return 0, err
+		}
+		// вытесненный факт исчезает из поиска: иначе модель найдёт оба и возьмёт неактивный
+		if _, err := q.DeactivateIndexByUser(ctx, sqlcdb.DeactivateIndexByUserParams{
+			Kind: string(memory.KindFact), RefID: strconv.FormatInt(replaces, 10), UserID: text(fact.UserID),
+		}); err != nil {
+			return 0, fmt.Errorf("deactivate superseded record: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -149,12 +162,21 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
 }
 
+// источник может быть пустым: память переживает удаление диалога
+func optionalText(value string) pgtype.Text {
+	return pgtype.Text{String: value, Valid: value != ""}
+}
+
+func optionalSeq(value int64) pgtype.Int8 {
+	return pgtype.Int8{Int64: value, Valid: value > 0}
+}
+
 func factOf(row sqlcdb.MemoryFact) memory.Fact {
 	return memory.Fact{
 		ID: row.ID, UserID: row.UserID, Subject: memory.SubjectKind(row.SubjectKind),
 		SubjectRef: row.SubjectRef.String, Property: row.Property, Value: row.Value,
 		Importance: int(row.Importance),
-		Source:     memory.Source{ConversationID: row.SourceConversation, Seq: row.SourceSeq},
+		Source:     memory.Source{ConversationID: row.SourceConversation.String, Seq: row.SourceSeq.Int64},
 		Status:     memory.FactStatus(row.Status),
 		Superseded: row.SupersededBy.Int64,
 		CreatedAt:  row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
@@ -202,6 +224,51 @@ func (s *Store) DeleteFact(ctx context.Context, userID string, id int64) error {
 	return nil
 }
 
+// FixFact правит факт руками человека: старая версия уходит в историю, новая остаётся активной.
+func (s *Store) FixFact(ctx context.Context, userID string, id int64, value string, importance int) (memory.Fact, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return memory.Fact{}, fmt.Errorf("value is required")
+	}
+	if importance < 1 || importance > 5 {
+		return memory.Fact{}, fmt.Errorf("importance must be within 1..5")
+	}
+	current, found, err := s.FactByID(ctx, userID, id)
+	if err != nil {
+		return memory.Fact{}, err
+	}
+	if !found {
+		return memory.Fact{}, memory.ErrUnknownFact
+	}
+	if current.Subject != memory.SubjectUser {
+		return memory.Fact{}, memory.ErrNotDeletable
+	}
+	if current.Status != memory.FactActive {
+		return memory.Fact{}, memory.ErrUnknownFact
+	}
+	fixed := memory.Fact{
+		UserID: userID, Subject: current.Subject, SubjectRef: current.SubjectRef,
+		Property: current.Property, Value: value, Importance: importance, Source: current.Source,
+	}
+	newID, err := s.writeFact(ctx, fixed, id, "human")
+	if err != nil {
+		return memory.Fact{}, err
+	}
+	fixed.ID, fixed.Status = newID, memory.FactActive
+	return fixed, nil
+}
+
+// DeactivateIndexByPrefix гасит записи вида по префиксу источника, оставляя одну.
+func (s *Store) DeactivateIndexByPrefix(ctx context.Context, kind memory.Kind, prefix, keep string) error {
+	if _, err := s.pool.Exec(ctx, `
+		update memory_index
+		set active = false, updated_at = now()
+		where active and kind = $1 and ref_id like $2 || '%' and ref_id <> $3`, string(kind), prefix, keep); err != nil {
+		return fmt.Errorf("deactivate %s by prefix: %w", kind, err)
+	}
+	return nil
+}
+
 // ListFacts отдаёт активные факты человека: их же видит приёмка.
 func (s *Store) ListFacts(ctx context.Context, userID string) ([]memory.Fact, error) {
 	rows, err := s.q.ListActiveFacts(ctx, userID)
@@ -219,6 +286,37 @@ func (s *Store) ListFacts(ctx context.Context, userID string) ([]memory.Fact, er
 	return facts, nil
 }
 
+// FactsForPrompt отдаёт факты о человеке по владельцу диалога: лор в блок не попадает.
+func (s *Store) FactsForPrompt(ctx context.Context, conversationID string, limit int) ([]string, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	userID, err := s.q.ConversationOwner(ctx, conversationID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, 0, nil
+		}
+		return nil, 0, fmt.Errorf("conversation owner: %w", err)
+	}
+	rows, err := s.q.ListActiveUserFacts(ctx, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("facts for the prompt: %w", err)
+	}
+	lines := make([]string, 0, limit)
+	for _, row := range rows {
+		if len(lines) == limit {
+			break
+		}
+		// в контекст идут только слова: числа и веса остаются в базе
+		lines = append(lines, row.Property+": "+row.Value)
+	}
+	count, err := s.q.CountActiveUserFacts(ctx, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count facts: %w", err)
+	}
+	return lines, int(count), nil
+}
+
 func (s *Store) CountActiveFacts(ctx context.Context, userID string) (int, error) {
 	count, err := s.q.CountActiveFacts(ctx, userID)
 	if err != nil {
@@ -229,6 +327,11 @@ func (s *Store) CountActiveFacts(ctx context.Context, userID string) (int, error
 
 // ListFactHistory отдаёт историю факта: что с ним делали и кем.
 func (s *Store) ListFactHistory(ctx context.Context, userID string, factID int64) ([]memory.FactEvent, error) {
+	if _, found, err := s.FactByID(ctx, userID, factID); err != nil {
+		return nil, err
+	} else if !found {
+		return nil, memory.ErrUnknownFact
+	}
 	rows, err := s.q.ListFactHistory(ctx, sqlcdb.ListFactHistoryParams{UserID: userID, FactID: factID})
 	if err != nil {
 		return nil, fmt.Errorf("list fact history: %w", err)

@@ -1,4 +1,7 @@
-Что ты знаешь о человеке ({{.Total}}):
+Что ты знаешь о человеке ({{.Total}}{{if and .Limit (le .Total .Limit)}} из {{.Limit}}{{end}}):
 {{- range .Facts}}
 - {{.}}
+{{- end}}
+{{- if .Pressure}}
+Фактов много. Объедини близкие через memory_fact_write с replaces_id или понизь важность неважных.
 {{- end}}

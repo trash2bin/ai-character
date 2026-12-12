@@ -58,9 +58,11 @@ type App struct {
 	// Compaction сводит длинные диалоги, Worker запускает её в фоне.
 	Compaction       *compaction.Service
 	CompactionWorker *compaction.Worker
-	// Memory ищет по архиву и лору, MemoryWorker индексирует новые эпизоды.
+	// Memory ищет по архиву и лору, MemoryWorker индексирует новые эпизоды,
+	// MemoryAdmin отдаёт человеку его факты.
 	Memory       *memory.Searcher
 	MemoryWorker *memory.Worker
+	MemoryAdmin  *memory.Service
 }
 
 func New(deps Deps) (*App, error) {
@@ -159,6 +161,8 @@ func New(deps Deps) (*App, error) {
 		Log:        deps.Log,
 		ID:         deps.Config.Character.ID,
 		Limit:      deps.Config.Character.PromptBytes,
+		Facts:      storage,
+		FactsLimit: deps.Config.Memory.MaxFacts,
 	}
 	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
 	busySet := busy.New()
@@ -192,11 +196,13 @@ func New(deps Deps) (*App, error) {
 		Prompter: composer,
 		Log:      deps.Log,
 		Meter:    metrics,
+		Indexer:  memoryIndexer,
 		Busy:     busySet,
 		Settings: compactionSettings,
 	}
 	compactionWorker := &compaction.Worker{Service: compactor, Log: deps.Log}
 	memoryWorker := &memory.Worker{Store: storage, Indexer: memoryIndexer, Log: deps.Log}
+	memoryAdmin := &memory.Service{Store: storage, Index: memoryIndexer, Log: deps.Log}
 	turns := &chat.Service{
 		Agent:       service,
 		Store:       storage,
@@ -217,7 +223,7 @@ func New(deps Deps) (*App, error) {
 		Service: service, Jobs: runner, Chat: turns, Store: storage,
 		Character: composer, Mood: moodService, News: newsCollector,
 		Compaction: compactor, CompactionWorker: compactionWorker,
-		Memory: memorySearcher, MemoryWorker: memoryWorker,
+		Memory: memorySearcher, MemoryWorker: memoryWorker, MemoryAdmin: memoryAdmin,
 	}, nil
 }
 

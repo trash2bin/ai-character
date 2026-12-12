@@ -4,6 +4,7 @@ package compaction
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -15,7 +16,13 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/busy"
 	"github.com/trash2bin/ai-character/internal/jobs"
+	"github.com/trash2bin/ai-character/internal/memory"
 )
+
+// SummaryIndexer кладёт сводку в архив поиска.
+type SummaryIndexer interface {
+	IndexSummary(ctx context.Context, conversationID string, summaryID int64, text string) error
+}
 
 // данные, без которых сжатие не решает.
 type Store interface {
@@ -56,7 +63,9 @@ type Service struct {
 	// Meter необязателен: без него метрики сжатия не пишутся.
 	Meter Meter
 	// Busy необязателен: с ним реплика во время сжатия встаёт в очередь, а не ждёт в запросе.
-	Busy     *busy.Set
+	Busy *busy.Set
+	// Indexer необязателен: без него сводка не находится поиском.
+	Indexer  SummaryIndexer
 	Settings Settings
 
 	mu      sync.Mutex
@@ -201,6 +210,12 @@ func (s *Service) Compact(ctx context.Context, conversationID, trigger string) e
 	}
 	s.count("compaction_done", trigger)
 	run.SummaryID = written.ID
+	// сводка попадает в архив поиска: без этого memory_search не видит сжатый разговор
+	if s.Indexer != nil {
+		if err := s.Indexer.IndexSummary(ctx, conversationID, written.ID, summaryText(written)); err != nil && !errors.Is(err, memory.ErrSearchDisabled) {
+			s.log().Warn("summary is not indexed", "conversation", conversationID, "summary", written.ID, "error", err)
+		}
+	}
 	after, err := s.estimateWith(ctx, conversationID, prompt, &written, tail)
 	if err != nil {
 		s.log().Warn("compacted context is not measured", "conversation", conversationID, "error", err)

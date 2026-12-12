@@ -1,4 +1,4 @@
-// Сброс диалога для приёмки: удаляет переписку вместе с сессиями и привязкой версии канона.
+// Сброс диалога для приёмки: удаляет переписку, её записи индекса и сессии; факты о человеке остаются.
 package pgstore
 
 import (
@@ -28,6 +28,10 @@ func (s *Store) ResetConversation(ctx context.Context, userID, conversationID st
 		if err := q.DeleteSessionProfiles(ctx, sessions); err != nil {
 			return fmt.Errorf("delete session profiles: %w", err)
 		}
+	}
+	// текст удалённой переписки не должен находиться поиском: записи индекса гасятся здесь же
+	if err := q.DeactivateConversationIndex(ctx, conversationID); err != nil {
+		return fmt.Errorf("deactivate conversation index: %w", err)
 	}
 	deleted, err := q.DeleteConversation(ctx, sqlcdb.DeleteConversationParams{ID: conversationID, UserID: userID})
 	if err != nil {

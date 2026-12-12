@@ -333,3 +333,55 @@ func TestRulesAreTheLastBlock(t *testing.T) {
 		t.Fatalf("rules are not last: rules %d, notes %d, news %d", rules, notes, news)
 	}
 }
+
+// счётчик фактов есть всегда, просьба консолидировать появляется у самого лимита
+func TestFactsBlockCountsAndAsksToConsolidate(t *testing.T) {
+	base := Context{
+		Profile: sampleProfile(),
+		Facts:   []string{"работа: фельдшер на скорой", "город: Выборг"},
+	}
+	calm := base
+	calm.FactsTotal, calm.FactsLimit = 3, 50
+	text, err := Build(calm, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(text, "Что ты знаешь о человеке (3 из 50)") {
+		t.Fatalf("counter is missing:\n%s", text)
+	}
+	if strings.Contains(text, "Объедини близкие") {
+		t.Fatalf("consolidation is asked too early:\n%s", text)
+	}
+
+	full := base
+	full.FactsTotal, full.FactsLimit, full.Pressure = 41, 50, true
+	text, err = Build(full, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(text, "Что ты знаешь о человеке (41 из 50)") {
+		t.Fatalf("counter is missing:\n%s", text)
+	}
+	if !strings.Contains(text, "Объедини близкие через memory_fact_write с replaces_id") {
+		t.Fatalf("consolidation is not asked:\n%s", text)
+	}
+}
+
+// порог давления: четыре пятых лимита, а не «почти»
+func TestPressureStartsAtFourFifths(t *testing.T) {
+	cases := []struct {
+		total, limit int
+		want         bool
+	}{
+		{0, 50, false},
+		{39, 50, false},
+		{40, 50, true},
+		{50, 50, true},
+		{5, 0, false},
+	}
+	for _, c := range cases {
+		if got := pressureOnFacts(c.total, c.limit); got != c.want {
+			t.Fatalf("pressureOnFacts(%d, %d) = %v, want %v", c.total, c.limit, got, c.want)
+		}
+	}
+}

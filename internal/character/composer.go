@@ -48,6 +48,11 @@ type NotesReader interface {
 	NoteLines(ctx context.Context, conversationID string, limit int) ([]string, error)
 }
 
+// отдаёт строки фактов и их полное число: счётчик нужен для давления на лимит.
+type FactsReader interface {
+	FactsForPrompt(ctx context.Context, conversationID string, limit int) ([]string, int, error)
+}
+
 type Composer struct {
 	Reader Reader
 	// Writer необязателен: без него правки канона из приёмки недоступны.
@@ -60,6 +65,10 @@ type Composer struct {
 	Notes NotesReader
 	// NotesLimit ограничивает блок заметок: они не сжимаются сводкой.
 	NotesLimit int
+	// Facts необязателен: без него в контексте нет фактов о человеке.
+	Facts FactsReader
+	// FactsLimit это потолок активных фактов, от него считается давление на лимит.
+	FactsLimit int
 	// Log необязателен: без него причины пропущенных блоков не видны
 	Log   *slog.Logger
 	ID    string
@@ -144,6 +153,11 @@ func normalizeRules(rules []Rule) []Rule {
 	return normalized
 }
 
+// просит консолидировать с четырёх пятых лимита: раньше просьба мешает.
+func pressureOnFacts(total, limit int) bool {
+	return limit > 0 && total*5 >= limit*4
+}
+
 // собирает промпт и сообщает версию канона, по которой он собран.
 func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, int, error) {
 	snapshot, version, err := c.load(ctx)
@@ -168,6 +182,19 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 			context.News = lines
 		} else if c.Log != nil {
 			c.Log.Warn("news are not in the context", "conversation", conversationID, "error", err)
+		}
+	}
+	if c.Facts != nil && conversationID != "" {
+		limit := c.FactsLimit
+		if limit <= 0 {
+			limit = 50
+		}
+		// факты не блокируют ответ: без них блок просто отсутствует
+		if lines, total, err := c.Facts.FactsForPrompt(ctx, conversationID, limit); err == nil {
+			context.Facts, context.FactsTotal, context.FactsLimit = lines, total, limit
+			context.Pressure = pressureOnFacts(total, limit)
+		} else if c.Log != nil {
+			c.Log.Warn("facts are not in the context", "conversation", conversationID, "error", err)
 		}
 	}
 	if c.Notes != nil && conversationID != "" {

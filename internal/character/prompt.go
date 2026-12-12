@@ -28,6 +28,9 @@ type Context struct {
 	City       string
 	Facts      []string
 	FactsTotal int
+	// FactsLimit это потолок активных фактов, Pressure просит консолидировать
+	FactsLimit int
+	Pressure   bool
 	Topics     []Topic
 	News       []string
 	Notes      []string
@@ -46,8 +49,10 @@ type MoodLine struct {
 }
 
 type factsBlock struct {
-	Total int
-	Facts []string
+	Total    int
+	Limit    int
+	Pressure bool
+	Facts    []string
 }
 
 type topicsBlock struct {
@@ -77,7 +82,7 @@ func (c Context) blocks() (map[string]string, error) {
 		data["city"] = c.City
 	}
 	if len(c.Facts) > 0 {
-		data["facts"] = factsBlock{Total: c.FactsTotal, Facts: c.Facts}
+		data["facts"] = factsBlock{Total: c.FactsTotal, Limit: c.FactsLimit, Pressure: c.Pressure, Facts: c.Facts}
 	}
 	if len(labels) > 0 {
 		data["topics"] = topicsBlock{Labels: labels}

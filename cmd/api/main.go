@@ -86,6 +86,7 @@ func run() error {
 		Mood:          built.Mood,
 		News:          built.News,
 		Compaction:    built.Compaction,
+		Memory:        built.MemoryAdmin,
 		Admin:         cfg.Admin,
 		Static:        assets,
 		InFlight:      inFlight,

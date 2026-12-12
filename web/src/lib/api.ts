@@ -330,3 +330,40 @@ export function adminMood(delta: MoodAxes): Promise<{ label: string; axes: MoodA
 export function adminResetMood(): Promise<{ label: string; axes: MoodAxes }> {
   return call<{ label: string; axes: MoodAxes }>('/api/admin/mood/reset', { method: 'POST' });
 }
+
+export type MemoryFact = {
+  id: number;
+  subject_kind: 'user' | 'character' | 'friend';
+  subject_ref?: string;
+  property: string;
+  value: string;
+  importance: number;
+  created_at: string;
+  deletable: boolean;
+};
+
+export type MemoryFacts = { facts: MemoryFact[]; total: number };
+
+export type MemoryEvent = {
+  id: number;
+  action: 'created' | 'superseded' | 'deleted';
+  actor: 'model' | 'human';
+  snapshot?: Record<string, unknown>;
+  created_at: string;
+};
+
+export function loadMemory(): Promise<MemoryFacts> {
+  return call<MemoryFacts>('/api/memory');
+}
+
+export function loadMemoryHistory(factId: number): Promise<{ events: MemoryEvent[] }> {
+  return call<{ events: MemoryEvent[] }>(`/api/memory/${factId}/history`);
+}
+
+export function fixMemoryFact(factId: number, value: string, importance: number): Promise<MemoryFact> {
+  return call<MemoryFact>(`/api/memory/${factId}`, { method: 'PUT', body: JSON.stringify({ value, importance }) });
+}
+
+export function deleteMemoryFact(factId: number): Promise<void> {
+  return call<void>(`/api/memory/${factId}`, { method: 'DELETE' });
+}

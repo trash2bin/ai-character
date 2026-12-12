@@ -124,6 +124,5 @@ var (
 	ErrSourceForeign  = errors.New("the source message belongs to another dialog")
 	ErrUnknownFact    = errors.New("the fact to replace does not exist")
 	ErrUnknownFriend  = errors.New("the friend does not exist")
-	ErrFactNotOwned   = errors.New("the fact belongs to another person")
 	ErrNotDeletable   = errors.New("only facts about the person can be deleted")
 )

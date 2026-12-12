@@ -34,6 +34,8 @@ type Deps struct {
 	News News
 	// Compaction необязателен: без него в приёмке нет журнала сжатий.
 	Compaction Compaction
+	// Memory необязателен: без него нет панели памяти.
+	Memory Memory
 	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
 	Admin bool
 	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
@@ -72,6 +74,12 @@ func Routes(d Deps) http.Handler {
 	}
 	if d.News != nil {
 		api.mux.Handle("GET /api/news", d.conversationNews())
+	}
+	if d.Memory != nil {
+		api.mux.Handle("GET /api/memory", d.memoryFacts())
+		api.mux.Handle("GET /api/memory/{id}/history", d.memoryFactHistory())
+		api.mux.Handle("PUT /api/memory/{id}", d.fixMemoryFact())
+		api.mux.Handle("DELETE /api/memory/{id}", d.deleteMemoryFact())
 	}
 	if d.Admin {
 		d.adminRoutes(api.mux)

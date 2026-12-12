@@ -23,17 +23,17 @@ where id = sqlc.arg(id) and user_id = sqlc.arg(user_id);
 -- name: RetireFact :execrows
 update memory_facts
 set status = 'superseded', updated_at = now()
-where id = sqlc.arg(id) and status = 'active';
+where id = sqlc.arg(id) and user_id = sqlc.arg(user_id) and status = 'active';
 
 -- name: LinkSuperseded :exec
 update memory_facts
 set superseded_by = sqlc.arg(superseded_by), updated_at = now()
-where id = sqlc.arg(id);
+where id = sqlc.arg(id) and user_id = sqlc.arg(user_id);
 
 -- name: DeleteFact :execrows
 update memory_facts
 set status = 'deleted', updated_at = now()
-where id = sqlc.arg(id) and user_id = sqlc.arg(user_id) and status <> 'deleted';
+where id = sqlc.arg(id) and user_id = sqlc.arg(user_id) and subject_kind = 'user' and status <> 'deleted';
 
 -- name: InsertFactHistory :exec
 insert into memory_fact_history (fact_id, action, actor, snapshot)
@@ -45,8 +45,24 @@ from memory_facts
 where user_id = sqlc.arg(user_id) and status = 'active'
 order by importance desc, id;
 
+-- name: ListActiveUserFacts :many
+select id, subject_kind, subject_ref, property, value, importance, created_at
+from memory_facts
+where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user'
+order by importance desc, id;
+
 -- name: CountActiveFacts :one
 select count(*) from memory_facts where user_id = sqlc.arg(user_id) and status = 'active';
+
+-- name: CountActiveUserFacts :one
+select count(*) from memory_facts
+where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user';
+
+
+-- name: DeactivateConversationIndex :exec
+update memory_index
+set active = false, updated_at = now()
+where active and kind in ('episode', 'summary') and ref_id like sqlc.arg(prefix)::text || ':%';
 
 -- name: ListFactHistory :many
 select h.id, h.fact_id, h.action, h.actor, h.snapshot, h.created_at

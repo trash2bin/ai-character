@@ -48,6 +48,15 @@ type Summary struct {
 	CreatedAt      time.Time
 }
 
+// текст сводки для поиска: повествование и открытые нити вместе.
+func summaryText(summary Summary) string {
+	text := strings.TrimSpace(summary.Narrative)
+	for _, thread := range summary.OpenThreads {
+		text += "\n" + thread.Text
+	}
+	return strings.TrimSpace(text)
+}
+
 // скрытая заметка: модель видит, человек нет.
 type Note struct {
 	Seq       int64

@@ -106,6 +106,18 @@ func (q *Queries) CountActiveFacts(ctx context.Context, userID string) (int64, e
 	return count, err
 }
 
+const countActiveUserFacts = `-- name: CountActiveUserFacts :one
+select count(*) from memory_facts
+where user_id = $1 and status = 'active' and subject_kind = 'user'
+`
+
+func (q *Queries) CountActiveUserFacts(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveUserFacts, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countIndexRecords = `-- name: CountIndexRecords :one
 select count(*) from memory_index where active and ($1::text is null or model = $1)
 `
@@ -115,6 +127,17 @@ func (q *Queries) CountIndexRecords(ctx context.Context, model pgtype.Text) (int
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deactivateConversationIndex = `-- name: DeactivateConversationIndex :exec
+update memory_index
+set active = false, updated_at = now()
+where active and kind in ('episode', 'summary') and ref_id like $1::text || ':%'
+`
+
+func (q *Queries) DeactivateConversationIndex(ctx context.Context, prefix string) error {
+	_, err := q.db.Exec(ctx, deactivateConversationIndex, prefix)
+	return err
 }
 
 const deactivateIndexByUser = `-- name: DeactivateIndexByUser :execrows
@@ -160,7 +183,7 @@ func (q *Queries) DeactivateIndexRecord(ctx context.Context, arg DeactivateIndex
 const deleteFact = `-- name: DeleteFact :execrows
 update memory_facts
 set status = 'deleted', updated_at = now()
-where id = $1 and user_id = $2 and status <> 'deleted'
+where id = $1 and user_id = $2 and subject_kind = 'user' and status <> 'deleted'
 `
 
 type DeleteFactParams struct {
@@ -269,8 +292,8 @@ type InsertFactParams struct {
 	Property           string
 	Value              string
 	Importance         int16
-	SourceConversation string
-	SourceSeq          int64
+	SourceConversation pgtype.Text
+	SourceSeq          pgtype.Int8
 }
 
 func (q *Queries) InsertFact(ctx context.Context, arg InsertFactParams) (int64, error) {
@@ -326,16 +349,17 @@ func (q *Queries) LastUserMessage(ctx context.Context, conversationID string) (i
 const linkSuperseded = `-- name: LinkSuperseded :exec
 update memory_facts
 set superseded_by = $1, updated_at = now()
-where id = $2
+where id = $2 and user_id = $3
 `
 
 type LinkSupersededParams struct {
 	SupersededBy pgtype.Int8
 	ID           int64
+	UserID       string
 }
 
 func (q *Queries) LinkSuperseded(ctx context.Context, arg LinkSupersededParams) error {
-	_, err := q.db.Exec(ctx, linkSuperseded, arg.SupersededBy, arg.ID)
+	_, err := q.db.Exec(ctx, linkSuperseded, arg.SupersededBy, arg.ID, arg.UserID)
 	return err
 }
 
@@ -365,6 +389,51 @@ func (q *Queries) ListActiveFacts(ctx context.Context, userID string) ([]ListAct
 	var items []ListActiveFactsRow
 	for rows.Next() {
 		var i ListActiveFactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectRef,
+			&i.Property,
+			&i.Value,
+			&i.Importance,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveUserFacts = `-- name: ListActiveUserFacts :many
+select id, subject_kind, subject_ref, property, value, importance, created_at
+from memory_facts
+where user_id = $1 and status = 'active' and subject_kind = 'user'
+order by importance desc, id
+`
+
+type ListActiveUserFactsRow struct {
+	ID          int64
+	SubjectKind string
+	SubjectRef  pgtype.Text
+	Property    string
+	Value       string
+	Importance  int16
+	CreatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListActiveUserFacts(ctx context.Context, userID string) ([]ListActiveUserFactsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveUserFacts, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveUserFactsRow
+	for rows.Next() {
+		var i ListActiveUserFactsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SubjectKind,
@@ -511,11 +580,16 @@ func (q *Queries) MessageSource(ctx context.Context, arg MessageSourceParams) (M
 const retireFact = `-- name: RetireFact :execrows
 update memory_facts
 set status = 'superseded', updated_at = now()
-where id = $1 and status = 'active'
+where id = $1 and user_id = $2 and status = 'active'
 `
 
-func (q *Queries) RetireFact(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, retireFact, id)
+type RetireFactParams struct {
+	ID     int64
+	UserID string
+}
+
+func (q *Queries) RetireFact(ctx context.Context, arg RetireFactParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireFact, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}

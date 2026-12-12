@@ -85,6 +85,15 @@ func (f *fakeIndexStore) DeactivateIndexRecord(_ context.Context, _ Kind, refID,
 	return nil
 }
 
+func (f *fakeIndexStore) DeactivateIndexByPrefix(_ context.Context, kind Kind, prefix, keep string) error {
+	for ref := range f.records {
+		if strings.HasPrefix(ref, prefix) && ref != keep {
+			delete(f.records, ref)
+		}
+	}
+	return nil
+}
+
 func (f *fakeIndexStore) EpisodeRefs(_ context.Context, conversationID, _ string) ([]string, error) {
 	refs := make([]string, 0, len(f.records))
 	for ref := range f.records {

@@ -131,7 +131,7 @@ func TestWriteRejectsAFriendWithoutARef(t *testing.T) {
 func TestWriteRequiresReplacesOnConflict(t *testing.T) {
 	store := validStore()
 	store.activeFound = true
-	store.active = Fact{ID: 3, Value: "работает в кино"}
+	store.active = Fact{ID: 3, Subject: SubjectUser, Property: "работа", Value: "работает в кино"}
 
 	_, err := (&Writer{Store: store}).Write(context.Background(), "u1", "c1", validInput())
 	if !errors.Is(err, ErrFactConflict) {
@@ -142,7 +142,8 @@ func TestWriteRequiresReplacesOnConflict(t *testing.T) {
 	}
 
 	store.byIDFound = true
-	store.byID = Fact{ID: 3, Status: FactActive}
+	// вытеснять можно только тот же факт: субъект, ссылка и свойство совпадают
+	store.byID = Fact{ID: 3, Subject: SubjectUser, Property: "работа", Status: FactActive}
 	input := validInput()
 	input.Replaces = 3
 	result, err := (&Writer{Store: store}).Write(context.Background(), "u1", "c1", input)
@@ -224,5 +225,77 @@ func TestSearchRequiresAQuery(t *testing.T) {
 	searcher := &Searcher{Store: &fakeSearchStore{}, Embedder: &FakeEmbedder{Name: "fake", Width: 8}}
 	if _, err := searcher.Search(context.Background(), "u1", nil, "  ", 3); err == nil {
 		t.Fatal("empty query is accepted")
+	}
+}
+
+// правка человеком идёт через сервис: новая версия попадает в индекс
+func TestServiceIndexesTheFixedFact(t *testing.T) {
+	store := &fakeFixStore{}
+	index := &recordingIndex{}
+	service := &Service{Store: store, Index: index}
+
+	fact, err := service.FixFact(context.Background(), "u1", 7, "водит трамвай", 5)
+	if err != nil {
+		t.Fatalf("fix: %v", err)
+	}
+	if fact.Value != "водит трамвай" || fact.ID != 8 {
+		t.Fatalf("fact = %+v", fact)
+	}
+	if len(index.texts) != 1 || index.texts[0] != "работа: водит трамвай" {
+		t.Fatalf("indexed = %v", index.texts)
+	}
+	// отказ хранилища не доходит до индекса
+	store.err = ErrNotDeletable
+	if _, err := service.FixFact(context.Background(), "u1", 7, "врач", 3); !errors.Is(err, ErrNotDeletable) {
+		t.Fatalf("error = %v", err)
+	}
+	if len(index.texts) != 1 {
+		t.Fatalf("indexed after refusal = %v", index.texts)
+	}
+}
+
+type recordingIndex struct {
+	texts []string
+}
+
+func (r *recordingIndex) IndexFact(_ context.Context, _ string, _ int64, text string) error {
+	r.texts = append(r.texts, text)
+	return nil
+}
+
+type fakeFixStore struct {
+	err error
+}
+
+func (f *fakeFixStore) ListFacts(context.Context, string) ([]Fact, error) { return nil, f.err }
+
+func (f *fakeFixStore) CountActiveFacts(context.Context, string) (int, error) { return 0, f.err }
+
+func (f *fakeFixStore) ListFactHistory(context.Context, string, int64) ([]FactEvent, error) {
+	return nil, f.err
+}
+
+func (f *fakeFixStore) FixFact(_ context.Context, _ string, id int64, value string, importance int) (Fact, error) {
+	if f.err != nil {
+		return Fact{}, f.err
+	}
+	return Fact{ID: id + 1, Property: "работа", Value: value, Importance: importance}, nil
+}
+
+func (f *fakeFixStore) DeleteFact(context.Context, string, int64) error { return f.err }
+
+// вытеснить чужое свойство нельзя: иначе модель снесёт лор или другой факт
+func TestWriteRefusesToReplaceAnotherProperty(t *testing.T) {
+	store := validStore()
+	store.byIDFound = true
+	store.byID = Fact{ID: 4, Subject: SubjectCharacter, Property: "характер", Status: FactActive}
+	input := validInput()
+	input.Replaces = 4
+
+	if _, err := (&Writer{Store: store}).Write(context.Background(), "u1", "c1", input); !errors.Is(err, ErrFactConflict) {
+		t.Fatalf("error = %v, want a conflict", err)
+	}
+	if len(store.replaced) != 0 {
+		t.Fatalf("replaced = %v", store.replaced)
 	}
 }

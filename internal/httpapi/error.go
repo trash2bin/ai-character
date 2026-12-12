@@ -17,6 +17,7 @@ const (
 	CodeValidation       Code = "validation"
 	CodeUnauthorized     Code = "unauthorized"
 	CodeNotFound         Code = "not_found"
+	CodeForbidden        Code = "forbidden"
 	CodeMethodNotAllowed Code = "method_not_allowed"
 	CodeBusy             Code = "busy"
 	CodeInternal         Code = "internal"
@@ -42,6 +43,8 @@ func (e *Error) Status() int {
 		return http.StatusUnauthorized
 	case CodeNotFound:
 		return http.StatusNotFound
+	case CodeForbidden:
+		return http.StatusForbidden
 	case CodeMethodNotAllowed:
 		return http.StatusMethodNotAllowed
 	case CodeBusy:
@@ -64,6 +67,10 @@ func Unauthorized(cause error) *Error {
 
 func NotFound() *Error {
 	return &Error{Code: CodeNotFound, Message: "ресурс не найден"}
+}
+
+func Forbidden(message string) *Error {
+	return &Error{Code: CodeForbidden, Message: message}
 }
 
 func MethodNotAllowed() *Error {

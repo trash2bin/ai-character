@@ -86,6 +86,12 @@ func (w *Writer) Write(ctx context.Context, userID, conversationID string, input
 		if !found || replaced.Status != FactActive {
 			return WriteResult{}, fmt.Errorf("%w: %d", ErrUnknownFact, input.Replaces)
 		}
+		// вытеснять можно только тот же факт: иначе модель снесла бы чужое свойство или лор
+		if replaced.Subject != subject || replaced.SubjectRef != subjectRef || replaced.Property != property {
+			return WriteResult{}, fmt.Errorf("%w: fact %d is %s/%s/%s, not %s/%s/%s",
+				ErrFactConflict, input.Replaces, replaced.Subject, replaced.SubjectRef, replaced.Property,
+				subject, subjectRef, property)
+		}
 	}
 	// без replaces_id конфликт отклоняется: модель обязана сначала найти факт поиском
 	if input.Replaces == 0 {

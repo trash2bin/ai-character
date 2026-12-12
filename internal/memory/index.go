@@ -79,6 +79,7 @@ type IndexStore interface {
 	DeactivateIndexRecord(ctx context.Context, kind Kind, refID, model string) error
 	ListIndexRefs(ctx context.Context, kind Kind, model string) ([]string, error)
 	EpisodeRefs(ctx context.Context, conversationID, model string) ([]string, error)
+	DeactivateIndexByPrefix(ctx context.Context, kind Kind, prefix, keep string) error
 }
 
 // Indexer пишет в индекс новые эпизоды и обновляет лор.
@@ -122,6 +123,21 @@ func (i *Indexer) IndexFact(ctx context.Context, userID string, factID int64, te
 		return ErrSearchDisabled
 	}
 	return i.index(ctx, KindFact, strconv.FormatInt(factID, 10), userID, text)
+}
+
+// IndexSummary кладёт сводку в архив и гасит прошлую сводку того же диалога.
+func (i *Indexer) IndexSummary(ctx context.Context, conversationID string, summaryID int64, text string) error {
+	if i.Embedder == nil || i.Embedder.ModelName() == "" {
+		return ErrSearchDisabled
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	ref := conversationID + ":" + strconv.FormatInt(summaryID, 10)
+	if err := i.index(ctx, KindSummary, ref, "", text); err != nil {
+		return err
+	}
+	return i.Store.DeactivateIndexByPrefix(ctx, KindSummary, conversationID+":", ref)
 }
 
 // ReindexLore переиндексирует лор и гасит записи, у которых источника больше нет.

@@ -234,8 +234,8 @@ type MemoryFact struct {
 	Property           string
 	Value              string
 	Importance         int16
-	SourceConversation string
-	SourceSeq          int64
+	SourceConversation pgtype.Text
+	SourceSeq          pgtype.Int8
 	Status             string
 	SupersededBy       pgtype.Int8
 	CreatedAt          pgtype.Timestamptz
