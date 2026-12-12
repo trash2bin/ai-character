@@ -19,7 +19,7 @@ func spoken(text string) llm.Response {
 }
 
 func TestCompactionWithoutASummaryCallLeavesNoSummary(t *testing.T) {
-	// модель отвечает текстом и ни разу не зовёт save_summary или note_important
+	// модель отвечает текстом и ни разу не зовёт save_summary
 	model := &llm.ScriptedClient{Responses: []llm.Response{
 		spoken("раз"), spoken("два"), spoken("три"), spoken("размышляю"), spoken("размышляю"),
 	}}

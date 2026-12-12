@@ -4,6 +4,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,31 @@ func TestFlushAnswersQueuedRepliesInOrder(t *testing.T) {
 	}
 	if pending := storage.pendingTexts(); len(pending) != 0 {
 		t.Fatalf("pending = %v, want an empty queue", pending)
+	}
+}
+
+// последняя реплика ждёт старта хода, поэтому параллельные разборы не отвечают на неё дважды
+func TestFlushRunsOncePerConversation(t *testing.T) {
+	gate := make(chan struct{})
+	agentImpl := &fakeAgent{startGate: gate}
+	storage := &fakeStore{owner: "u1", pending: []string{"одна"}}
+	service := newService(agentImpl, storage)
+
+	var group sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			service.flush(context.Background(), "c1")
+		}()
+	}
+	// занятый ключ возвращает остальные вызовы сразу: они не должны ждать первый ход
+	time.Sleep(50 * time.Millisecond)
+	close(gate)
+	group.Wait()
+
+	if started := agentImpl.starts(); started != 1 {
+		t.Fatalf("started = %d, want a single turn for the queued reply", started)
 	}
 }
 

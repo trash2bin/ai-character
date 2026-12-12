@@ -4,6 +4,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -12,6 +13,50 @@ const QueueInterval = 5 * time.Second
 
 // сколько даётся на разбор очереди: запись в лог и старт хода не должны висеть вечно.
 const flushTimeout = time.Minute
+
+// разбор очереди идёт по диалогу в одном экземпляре: последняя реплика остаётся в таблице до старта хода,
+// и второй разбор забрал бы её же. Занятый ключ пропускает вызов, а не ставит его в ожидание.
+type flushLocks struct {
+	mu      sync.Mutex
+	entries map[string]*flushLock
+}
+
+type flushLock struct {
+	m     sync.Mutex
+	users int
+}
+
+func (l *flushLocks) try(key string) (func(), bool) {
+	l.mu.Lock()
+	if l.entries == nil {
+		l.entries = make(map[string]*flushLock)
+	}
+	entry, ok := l.entries[key]
+	if !ok {
+		entry = &flushLock{}
+		l.entries[key] = entry
+	}
+	entry.users++
+	l.mu.Unlock()
+	if !entry.m.TryLock() {
+		l.release(key, entry)
+		return nil, false
+	}
+	return func() {
+		entry.m.Unlock()
+		l.release(key, entry)
+	}, true
+}
+
+// ключ живёт, пока на него есть хоть одна ссылка: иначе новый владелец вошёл бы рядом с прежним
+func (l *flushLocks) release(key string, entry *flushLock) {
+	l.mu.Lock()
+	entry.users--
+	if entry.users == 0 {
+		delete(l.entries, key)
+	}
+	l.mu.Unlock()
+}
 
 // ставит реплику в очередь диалога: она видна клиенту, но в лог пока не попала.
 func (s *Service) enqueue(ctx context.Context, conversationID, text string) (Turn, error) {
@@ -25,6 +70,11 @@ func (s *Service) enqueue(ctx context.Context, conversationID, text string) (Tur
 // разбирает очередь: накопленные реплики уходят в лог отдельными сообщениями,
 // последняя становится ходом, а модель видит все.
 func (s *Service) flush(ctx context.Context, conversationID string) {
+	release, ok := s.flushes.try(conversationID)
+	if !ok {
+		return
+	}
+	defer release()
 	if s.busy(conversationID) {
 		return
 	}

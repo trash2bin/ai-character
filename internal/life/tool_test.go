@@ -91,15 +91,26 @@ func TestCreateEventToolCollectsTheDetail(t *testing.T) {
 	}
 }
 
-func TestCreateEventSchemaForbidsExtraFields(t *testing.T) {
+// схема строится из типа аргументов: чужие поля закрыты, а предел друзей объявлен
+func TestCreateEventSchemaComesFromTheArguments(t *testing.T) {
 	var schema struct {
 		AdditionalProperties bool `json:"additionalProperties"`
+		Properties           map[string]struct {
+			MaxItems int     `json:"maxItems"`
+			Minimum  float64 `json:"minimum"`
+		} `json:"properties"`
 	}
-	if err := json.Unmarshal(CreateEventSchema(), &schema); err != nil {
+	if err := json.Unmarshal(createEventSchema, &schema); err != nil {
 		t.Fatalf("decode schema: %v", err)
 	}
 	if schema.AdditionalProperties {
 		t.Fatal("schema allows extra fields")
+	}
+	if schema.Properties["friends"].MaxItems != 3 {
+		t.Fatalf("friends maxItems = %d, want 3", schema.Properties["friends"].MaxItems)
+	}
+	if _, ok := schema.Properties["mood_impact"]; !ok {
+		t.Fatal("schema lost the mood impact")
 	}
 }
 

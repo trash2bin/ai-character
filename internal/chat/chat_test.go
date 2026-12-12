@@ -22,9 +22,14 @@ type fakeAgent struct {
 	startErr error
 	stopErr  error
 	events   []core.Event
+	// держит старт открытым, пока тест не отпустит: так ловится второй разбор того же диалога
+	startGate chan struct{}
 }
 
 func (f *fakeAgent) Start(_ context.Context, request core.StartRequest) (agent.Session, error) {
+	if f.startGate != nil {
+		<-f.startGate
+	}
 	if f.startErr != nil {
 		return agent.Session{}, f.startErr
 	}

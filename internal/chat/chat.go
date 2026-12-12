@@ -157,6 +157,7 @@ type Service struct {
 
 	mu       sync.Mutex
 	sessions map[string]*record
+	flushes  flushLocks
 }
 
 type record struct {

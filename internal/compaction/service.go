@@ -219,15 +219,11 @@ func (s *Service) Compact(ctx context.Context, conversationID, trigger string) e
 // Подсказка, сводка и сохранение результата.
 func (s *Service) summarize(ctx context.Context, conversationID string, previous *Summary, pending []Message, coversUntil int64, run *Run) (Summary, error) {
 	settings := s.settings()
-	hints, err := s.hints(ctx, conversationID, pending, run)
+	spec, err := summaryJob(conversationID, previous, pending, settings)
 	if err != nil {
 		return Summary{}, err
 	}
-	summary, err := summaryTurn(previous, pending, hints, settings)
-	if err != nil {
-		return Summary{}, err
-	}
-	answer, err := s.runJob(ctx, conversationID, summary, run)
+	answer, err := s.runJob(ctx, spec, run)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -238,38 +234,18 @@ func (s *Service) summarize(ctx context.Context, conversationID string, previous
 	return s.Store.SaveSummary(ctx, conversationID, parsed, coversUntil)
 }
 
-// Турн «что важно не потерять»: результат уходит суммаризатору, не в контекст.
-func (s *Service) hints(ctx context.Context, conversationID string, pending []Message, run *Run) ([]string, error) {
-	hint, err := hintTurn(pending)
-	if err != nil {
-		return nil, err
-	}
-	answer, err := s.runJob(ctx, conversationID, hint, run)
-	if err != nil {
-		return nil, err
-	}
-	return ParseHints(answer)
-}
-
-func (s *Service) runJob(ctx context.Context, conversationID string, t turn, run *Run) (json.RawMessage, error) {
+func (s *Service) runJob(ctx context.Context, spec jobs.Spec, run *Run) (json.RawMessage, error) {
 	var sessionID string
-	spec := jobs.Spec{
-		Kind:           t.Kind,
-		ConversationID: conversationID,
-		SystemPrompt:   t.SystemPrompt,
-		Prompt:         t.Prompt,
-		Result:         t.Result,
-		OnSession:      func(id string) { sessionID = id },
-	}
+	spec.OnSession = func(id string) { sessionID = id }
 	answer, err := s.Runner.Run(ctx, spec)
 	// стоимость начисляется даже при отказе: деньги уже потрачены
 	if cost, costErr := s.Store.SessionCost(ctx, sessionID); costErr != nil {
-		s.log().Warn("cost of the summary run is not read", "conversation", conversationID, "session_id", sessionID, "error", costErr)
+		s.log().Warn("cost of the summary run is not read", "conversation", spec.ConversationID, "session_id", sessionID, "error", costErr)
 	} else {
 		run.CostUSD += cost
 	}
 	if err != nil {
-		return nil, fmt.Errorf("summarize %s: %w", t.Kind, err)
+		return nil, fmt.Errorf("summarize %s: %w", spec.Kind, err)
 	}
 	return answer, nil
 }
@@ -460,36 +436,23 @@ func split(uncovered []Message, pending int) (int64, int) {
 	return uncovered[pending-1].Seq, pending
 }
 
-// Турн суммаризатора: предыдущая сводка, непокрытые сообщения и подсказка.
-func summaryTurn(previous *Summary, pending []Message, hints []string, settings Settings) (turn, error) {
+// Прогон суммаризатора: предыдущая сводка и непокрытые сообщения.
+func summaryJob(conversationID string, previous *Summary, pending []Message, settings Settings) (jobs.Spec, error) {
 	result, err := SummarySpec(settings)
 	if err != nil {
-		return turn{}, err
+		return jobs.Spec{}, err
 	}
-	return turn{
-		Kind:         "compaction",
-		SystemPrompt: strings.TrimSpace(`Ты сжимаешь переписку двух людей. Перескажи её от третьего лица так, чтобы продолжение разговора было возможно: кто что сказал, что осталось незакрытым, что человек просил запомнить. Ничего не выдумывай и не добавляй того, чего в тексте не было.`),
-		Prompt:       summaryPrompt(previous, pending, hints, settings),
-		Result:       result,
+	return jobs.Spec{
+		Kind:           "compaction",
+		ConversationID: conversationID,
+		SystemPrompt:   strings.TrimSpace(`Ты сжимаешь переписку двух людей. Перескажи её от третьего лица так, чтобы продолжение разговора было возможно: кто что сказал, что осталось незакрытым, что человек просил запомнить. Ничего не выдумывай и не добавляй того, чего в тексте не было.`),
+		Prompt:         summaryPrompt(previous, pending, settings),
+		Result:         result,
 	}, nil
 }
 
-// Турн «что важно не потерять»: подсказка не попадает ни в контекст, ни в журнал.
-func hintTurn(pending []Message) (turn, error) {
-	result, err := HintSpec()
-	if err != nil {
-		return turn{}, err
-	}
-	return turn{
-		Kind:         "compaction-hint",
-		SystemPrompt: strings.TrimSpace(`Ты помогаешь сохранить разговор. Перечисли коротко, что в этом отрезке важно не потерять: обещания, договорённости, состояния людей, открытые вопросы. Только факты из текста, без догадок.`),
-		Prompt:       hintPrompt(pending),
-		Result:       result,
-	}, nil
-}
-
-// Предыдущая сводка, непокрытые сообщения и подсказка суммаризатору.
-func summaryPrompt(previous *Summary, pending []Message, hints []string, settings Settings) string {
+// Предыдущая сводка и непокрытые сообщения суммаризатору.
+func summaryPrompt(previous *Summary, pending []Message, settings Settings) string {
 	var text strings.Builder
 	if previous != nil {
 		text.WriteString("Уже известно из прежней сводки:\n")
@@ -498,20 +461,8 @@ func summaryPrompt(previous *Summary, pending []Message, hints []string, setting
 	}
 	text.WriteString("Сообщения, которые нужно сжать:\n")
 	text.WriteString(transcript(pending, settings.MaxNarrative*4))
-	if len(hints) > 0 {
-		text.WriteString("\nВажное по мнению второго прохода:\n")
-		for _, hint := range hints {
-			text.WriteString("- ")
-			text.WriteString(hint)
-			text.WriteString("\n")
-		}
-	}
 	text.WriteString("\nВерни сводку вызовом инструмента.")
 	return text.String()
-}
-
-func hintPrompt(pending []Message) string {
-	return "Отрезок разговора:\n" + transcript(pending, 8000) + "\n\nПеречисли важное вызовом инструмента."
 }
 
 // Реплики с номерами: по ним сводка ссылается на место в диалоге.

@@ -40,6 +40,10 @@ web-dev: ## dev-сервер клиента с прокси /api на API
 web-build: ## собрать клиент в web/dist для вшивания в бинарь
 	cd web && $(NPM) run build
 
+.PHONY: web-test
+web-test: ## тесты клиента
+	cd web && $(NPM) test
+
 .PHONY: env-check
 env-check: ## показать, какие переменные видит API из .env
 	@set -a; [ -f .env ] && . ./.env; set +a; \

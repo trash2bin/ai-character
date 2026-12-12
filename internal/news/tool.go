@@ -2,7 +2,6 @@
 package news
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,18 +18,18 @@ const (
 	readNewsTimeout = 5_000
 )
 
-// MaxToolItems ограничивает ответ тула: заголовков в контексте должно быть немного.
+// ограничивает ответ тула: заголовков в контексте должно быть немного.
 const MaxToolItems = 10
 
-// ErrInvalidArgs отдаёт модели ошибку аргументов, которую она может исправить.
+// отдаёт модели ошибку аргументов, которую она может исправить.
 var ErrInvalidArgs = errors.New("read_news arguments are invalid")
 
-// Cache это то, что тул читает: сохранённые новости.
+// что тул читает: сохранённые новости.
 type Cache interface {
 	RecentNews(ctx context.Context, since time.Time, limit int, level Level) ([]Item, error)
 }
 
-// NewTool собирает тул чтения новостей с пределом по объявленному окну свежести.
+// собирает тул чтения новостей с пределом по объявленному окну свежести.
 func NewTool(cache Cache, window time.Duration) tools.Builder {
 	if window <= 0 {
 		window = 72 * time.Hour
@@ -49,8 +48,8 @@ func (h *readNewsHandler) Def() core.ToolDef {
 	return core.ToolDef{
 		Name: readNewsName,
 		Description: "Последние сохранённые новости города и страны. Отвечает только тем, что уже собрано, " +
-			"в сеть не ходит. Используй, когда человек спрашивает о новостях, и называй источник.",
-		InputSchema:   NewsSchema(),
+			"в сеть не ходит. Используй, когда человек спрашивает о новостях, и называй источник.", // ?
+		InputSchema:   readNewsSchema,
 		TimeoutMillis: readNewsTimeout,
 	}
 }
@@ -105,34 +104,21 @@ type newsAnswer struct {
 	PublishedAt string `json:"published_at"`
 }
 
-// NewsSchema описывает аргументы тула: уровень и предел.
-func NewsSchema() json.RawMessage {
-	return json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["level"],
-  "properties": {
-    "level": {"type": "string", "enum": ["city", "country", "any"], "description": "город, страна или любые"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "сколько новостей вернуть"}
-  }
-}`)
+// аргументы тула: уровень обязателен, предел ограничен сверху.
+type readNewsArgs struct {
+	Level string `json:"level" jsonschema:"enum=city,enum=country,enum=any,description=город страна или любые"`
+	Limit int    `json:"limit,omitempty" jsonschema:"minimum=1,maximum=10,description=сколько новостей вернуть"`
 }
 
-// ReadNewsArgs это разобранные аргументы тула.
-type ReadNewsArgs struct {
-	Level string
-	Limit int
-}
+var readNewsSchema = tools.MustSchema[readNewsArgs]()
 
-// ParseReadNews проверяет аргументы: неизвестные поля и лишние значения отклоняются.
+// разобранные аргументы тула.
+type ReadNewsArgs readNewsArgs
+
+// проверяет аргументы: неизвестные поля и лишние значения отклоняются.
 func ParseReadNews(raw json.RawMessage) (ReadNewsArgs, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var body struct {
-		Level string `json:"level"`
-		Limit int    `json:"limit"`
-	}
-	if err := decoder.Decode(&body); err != nil {
+	body, err := tools.Decode[readNewsArgs](raw)
+	if err != nil {
 		return ReadNewsArgs{}, fmt.Errorf("%w: %w", ErrInvalidArgs, err)
 	}
 	switch Level(body.Level) {
@@ -147,5 +133,5 @@ func ParseReadNews(raw json.RawMessage) (ReadNewsArgs, error) {
 	if body.Limit > MaxToolItems {
 		body.Limit = MaxToolItems
 	}
-	return ReadNewsArgs{Level: body.Level, Limit: body.Limit}, nil
+	return ReadNewsArgs(body), nil
 }

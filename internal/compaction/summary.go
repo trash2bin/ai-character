@@ -10,11 +10,8 @@ import (
 	"github.com/trash2bin/ai-character/internal/jobs"
 )
 
-// имена тулов, которыми прогоны отдают результат.
-const (
-	SaveSummaryTool = "save_summary"
-	HintTool        = "note_important"
-)
+// имя тула, которым прогон отдаёт результат.
+const SaveSummaryTool = "save_summary"
 
 // аргументы тула сводки: значения проверяет summaryOf.
 type summaryArgs struct {
@@ -28,19 +25,6 @@ type threadArgs struct {
 	SinceSeq int64  `json:"since_seq" jsonschema:"minimum=1,description=Номер сообщения расшифровки с которого линия началась"`
 }
 
-// аргументы тула подсказки: в контекст они не попадают.
-type hintArgs struct {
-	Important []string `json:"important" jsonschema:"description=Что в этом отрезке важно не потерять"`
-}
-
-// Турн вложенного прогона: вид, системный промпт, задача и объявление результата.
-type turn struct {
-	Kind         string
-	SystemPrompt string
-	Prompt       string
-	Result       jobs.ResultSpec
-}
-
 // Объявление тула сводки: лимиты проверяются по настройкам.
 func SummarySpec(settings Settings) (jobs.ResultSpec, error) {
 	return jobs.Result[summaryArgs](SaveSummaryTool,
@@ -49,12 +33,6 @@ func SummarySpec(settings Settings) (jobs.ResultSpec, error) {
 			_, err := summaryOf(in, settings)
 			return err
 		})
-}
-
-// Объявление тула подсказки перед сжатием.
-func HintSpec() (jobs.ResultSpec, error) {
-	return jobs.Result[hintArgs](HintTool,
-		"Перечислить, что в этом отрезке разговора важно не потерять.", 5000, nil)
 }
 
 // Проверка объёма и формы: сводка сверх лимита не применяется.
@@ -94,19 +72,4 @@ func summaryOf(in summaryArgs, settings Settings) (Summary, error) {
 		})
 	}
 	return summary, nil
-}
-
-// Подсказка суммаризатору: в контекст она не попадает.
-func ParseHints(args json.RawMessage) ([]string, error) {
-	in, err := jobs.Decode[hintArgs](args)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidSummary, err)
-	}
-	hints := make([]string, 0, len(in.Important))
-	for _, hint := range in.Important {
-		if text := strings.TrimSpace(hint); text != "" {
-			hints = append(hints, text)
-		}
-	}
-	return hints, nil
 }

@@ -2,7 +2,6 @@
 package life
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,17 +17,17 @@ const (
 	createEventTimeout = 5_000
 )
 
-// CreateEventTurns ограничивает стоимость вложенного прогона.
+// ограничивает стоимость вложенного прогона.
 const CreateEventTurns = 5
 
-// Known это канон, на который модели разрешено ссылаться: выдуманная ссылка отклоняется.
+// это канон, на который модели разрешено ссылаться: выдуманная ссылка отклоняется.
 type Known struct {
 	Places  []string
 	Friends []string
 	Events  []string
 }
 
-// Detail это принятая подробность: она уходит в скрытую заметку и никогда в видимый лог.
+// это принятая подробность: она уходит в скрытую заметку и никогда в видимый лог.
 type Detail struct {
 	Text     string
 	Place    string
@@ -38,46 +37,25 @@ type Detail struct {
 	None     bool
 }
 
+// аргументы тула: всё необязательно, потому что вызов может сообщить «события нет».
 type createEventArgs struct {
-	None       bool     `json:"none"`
-	Text       string   `json:"text"`
-	Place      string   `json:"place"`
-	Friends    []string `json:"friends"`
-	EventRef   string   `json:"event_ref"`
-	MoodImpact impact   `json:"mood_impact"`
+	None       bool     `json:"none,omitempty" jsonschema:"description=true если за это время ничего не произошло"`
+	Text       string   `json:"text,omitempty" jsonschema:"description=что произошло одной-двумя фразами от первого лица"`
+	Place      string   `json:"place,omitempty" jsonschema:"description=slug места из списка"`
+	Friends    []string `json:"friends,omitempty" jsonschema:"maxItems=3,description=slug друзей из списка"`
+	EventRef   string   `json:"event_ref,omitempty" jsonschema:"description=slug наступившего события из журнала"`
+	MoodImpact impact   `json:"mood_impact,omitempty" jsonschema:"description=влияние на настроение"`
 }
 
 type impact struct {
-	Valence float64 `json:"valence"`
-	Energy  float64 `json:"energy"`
-	Tension float64 `json:"tension"`
+	Valence float64 `json:"valence,omitempty" jsonschema:"minimum=-1,maximum=1,description=насколько хорошо"`
+	Energy  float64 `json:"energy,omitempty" jsonschema:"minimum=-1,maximum=1,description=бодрость"`
+	Tension float64 `json:"tension,omitempty" jsonschema:"minimum=-1,maximum=1,description=натянутость"`
 }
 
-// CreateEventSchema закрыт от лишних полей: иначе модель приносит свои и считает, что их учли.
-func CreateEventSchema() json.RawMessage {
-	return json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "none": {"type": "boolean", "description": "true, если за это время ничего не произошло"},
-    "text": {"type": "string", "description": "что произошло, одной-двумя фразами от первого лица"},
-    "place": {"type": "string", "description": "slug места из списка"},
-    "friends": {"type": "array", "items": {"type": "string"}, "maxItems": 3, "description": "slug друзей из списка"},
-    "event_ref": {"type": "string", "description": "slug наступившего события из журнала"},
-    "mood_impact": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "valence": {"type": "number", "minimum": -1, "maximum": 1},
-        "energy": {"type": "number", "minimum": -1, "maximum": 1},
-        "tension": {"type": "number", "minimum": -1, "maximum": 1}
-      }
-    }
-  }
-}`)
-}
+var createEventSchema = tools.MustSchema[createEventArgs]()
 
-// CreateEventTool собирает тул под вложенный прогон: прогон один, поэтому приём один.
+// собирает тул под вложенный прогон: прогон один, поэтому приём один.
 func CreateEventTool(known Known) (tools.Builder, *Collector) {
 	collector := &Collector{}
 	return func(core.SessionRef) tools.Handler {
@@ -101,7 +79,7 @@ func (h createEventHandler) Def() core.ToolDef {
 	return core.ToolDef{
 		Name:          createEventName,
 		Description:   "Записать, что произошло с персонажем за это время. Если ничего не было, верни none.",
-		InputSchema:   CreateEventSchema(),
+		InputSchema:   createEventSchema,
 		TimeoutMillis: createEventTimeout,
 	}
 }
@@ -121,10 +99,8 @@ func (h createEventHandler) Execute(_ context.Context, args json.RawMessage) (js
 
 // ParseCreateEvent проверяет аргументы до записи: лишние поля и выдуманные ссылки отклоняются.
 func ParseCreateEvent(args json.RawMessage, known Known) (Detail, error) {
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	var parsed createEventArgs
-	if err := decoder.Decode(&parsed); err != nil {
+	parsed, err := tools.Decode[createEventArgs](args)
+	if err != nil {
 		return Detail{}, fmt.Errorf("arguments are not valid: %w", err)
 	}
 	if parsed.None {

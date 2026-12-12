@@ -2,7 +2,6 @@
 package mood
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,29 +22,17 @@ type Changer interface {
 	ChangeMood(ctx context.Context, characterID string, change Change, settings Settings) (State, Delta, bool, error)
 }
 
+// аргументы тула: причина без omitempty, поэтому схема требует её сама.
 type setMoodArgs struct {
-	Valence float64 `json:"valence"`
-	Energy  float64 `json:"energy"`
-	Tension float64 `json:"tension"`
-	Reason  string  `json:"reason"`
+	Valence float64 `json:"valence,omitempty" jsonschema:"minimum=-1,maximum=1,description=сдвиг насколько хорошо минус вниз"`
+	Energy  float64 `json:"energy,omitempty" jsonschema:"minimum=-1,maximum=1,description=сдвиг бодрости"`
+	Tension float64 `json:"tension,omitempty" jsonschema:"minimum=-1,maximum=1,description=сдвиг натянутости"`
+	Reason  string  `json:"reason" jsonschema:"minLength=1,maxLength=200,description=короткая фраза о том что задело"`
 }
 
-// SetMoodSchema требует причину и запрещает лишние поля: иначе модель считает, что её учли.
-func SetMoodSchema() json.RawMessage {
-	return json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["reason"],
-  "properties": {
-    "valence": {"type": "number", "minimum": -1, "maximum": 1, "description": "сдвиг «насколько хорошо», минус вниз"},
-    "energy": {"type": "number", "minimum": -1, "maximum": 1, "description": "сдвиг бодрости"},
-    "tension": {"type": "number", "minimum": -1, "maximum": 1, "description": "сдвиг натянутости"},
-    "reason": {"type": "string", "minLength": 1, "maxLength": 200, "description": "короткая фраза о том, что задело"}
-  }
-}`)
-}
+var setMoodSchema = tools.MustSchema[setMoodArgs]()
 
-// NewTool собирает тул под конкретного персонажа: ядро не знает, чьё это настроение.
+// собирает тул под конкретного персонажа: ядро не знает, чьё это настроение.
 func NewTool(characterID string, changer Changer, settings Settings, callLimit int) tools.Builder {
 	return func(core.SessionRef) tools.Handler {
 		return &setMoodHandler{characterID: characterID, changer: changer, settings: settings, callLimit: callLimit}
@@ -64,7 +51,7 @@ func (h *setMoodHandler) Def() core.ToolDef {
 	return core.ToolDef{
 		Name:          setMoodName,
 		Description:   "Сдвинуть своё настроение, когда разговор заметно задел. Причина обязательна и пишется словами.",
-		InputSchema:   SetMoodSchema(),
+		InputSchema:   setMoodSchema,
 		TimeoutMillis: setMoodTimeout,
 		CallLimit:     &limit,
 	}
@@ -98,12 +85,10 @@ func (h *setMoodHandler) Execute(ctx context.Context, args json.RawMessage) (jso
 	})
 }
 
-// ParseSetMood проверяет аргументы до записи: причина обязательна, лишние поля отклоняются.
+// проверяет аргументы до записи: причина обязательна, лишние поля отклоняются.
 func ParseSetMood(args json.RawMessage) (Change, error) {
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	var parsed setMoodArgs
-	if err := decoder.Decode(&parsed); err != nil {
+	parsed, err := tools.Decode[setMoodArgs](args)
+	if err != nil {
 		return Change{}, fmt.Errorf("arguments are not valid: %w", err)
 	}
 	if parsed.Reason == "" {

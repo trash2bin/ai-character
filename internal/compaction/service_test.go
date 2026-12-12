@@ -127,23 +127,19 @@ type fakeRunner struct {
 	calls   []jobs.Spec
 	block   chan struct{}
 	summary string
-	hints   []string
 	err     error
 }
 
 func (f *fakeRunner) Run(_ context.Context, spec jobs.Spec) (json.RawMessage, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, spec)
-	block, err, summary, hints := f.block, f.err, f.summary, f.hints
+	block, err, summary := f.block, f.err, f.summary
 	f.mu.Unlock()
 	if block != nil {
 		<-block
 	}
 	if err != nil {
 		return nil, err
-	}
-	if spec.Kind == "compaction-hint" {
-		return json.Marshal(map[string][]string{"important": hints})
 	}
 	threads := []map[string]any{{"text": "обещала рассказать про кино", "status": "open", "since_seq": 1}}
 	return json.Marshal(map[string]any{"narrative": summary, "open_threads": threads})
@@ -186,7 +182,7 @@ func filledStore(t *testing.T) *fakeStore {
 
 func TestHardTriggerCompactsAndJournals(t *testing.T) {
 	store := filledStore(t)
-	runner := &fakeRunner{summary: "жили были", hints: []string{"обещала рассказать про кино"}}
+	runner := &fakeRunner{summary: "жили были"}
 	service := newService(store, runner, testSettings())
 	if err := service.Compact(context.Background(), "c1", TriggerHard); err != nil {
 		t.Fatalf("compact: %v", err)
@@ -201,19 +197,13 @@ func TestHardTriggerCompactsAndJournals(t *testing.T) {
 	if len(store.runs) != 1 || store.runs[0].Trigger != TriggerHard || store.runs[0].Error != "" {
 		t.Fatalf("runs = %+v", store.runs)
 	}
-	// стоимость обоих прогонов: подсказка тоже стоит денег
-	if store.runs[0].CostUSD != 1 {
-		t.Fatalf("cost = %v", store.runs[0].CostUSD)
-	}
-	// подсказка уходит суммаризатору, а не в контекст
-	if len(runner.calls) != 2 || runner.calls[0].Kind != "compaction-hint" || runner.calls[1].Kind != "compaction" {
+	// сжатие это один прогон модели: второго прохода за подсказкой больше нет
+	if len(runner.calls) != 1 || runner.calls[0].Kind != "compaction" {
 		t.Fatalf("calls = %+v", runner.calls)
 	}
-	// в промпте суммаризатора есть отрезок с номерами и подсказка второго прохода
-	for _, want := range []string{"[1] человек", "Важное по мнению второго прохода"} {
-		if !strings.Contains(runner.calls[1].Prompt, want) {
-			t.Fatalf("summarizer prompt has no %q: %s", want, runner.calls[1].Prompt)
-		}
+	// в промпте суммаризатора есть отрезок с номерами сообщений
+	if !strings.Contains(runner.calls[0].Prompt, "[1] человек") {
+		t.Fatalf("summarizer prompt has no transcript: %s", runner.calls[0].Prompt)
 	}
 }
 

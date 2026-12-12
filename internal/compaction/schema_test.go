@@ -63,28 +63,6 @@ func TestSummarySchemaIsGeneratedFromTheStruct(t *testing.T) {
 	}
 }
 
-func TestHintSchemaIsGeneratedFromTheStruct(t *testing.T) {
-	spec, err := HintSpec()
-	if err != nil {
-		t.Fatalf("hint spec: %v", err)
-	}
-	if spec.Name != HintTool || spec.TimeoutMillis <= 0 {
-		t.Fatalf("hint spec = %+v", spec)
-	}
-	var schema struct {
-		Required []string `json:"required"`
-	}
-	if err := json.Unmarshal(spec.Schema, &schema); err != nil {
-		t.Fatalf("decode schema: %v", err)
-	}
-	if strings.Join(schema.Required, ",") != "important" {
-		t.Fatalf("required = %v, want important", schema.Required)
-	}
-	if !strings.Contains(string(spec.Schema), `"type":"array"`) {
-		t.Fatalf("hint schema has no list: %s", spec.Schema)
-	}
-}
-
 func TestSpecsRejectArgumentsOutsideTheSchema(t *testing.T) {
 	spec, err := SummarySpec(DefaultSettings())
 	if err != nil {

@@ -3,7 +3,6 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,22 +47,16 @@ type ResultSpec struct {
 	Validate      func(json.RawMessage) error
 }
 
-// Decode читает аргументы тула строго: лишние поля отбиваются до проверки значений,
+// читает аргументы тула строго: лишние поля отбиваются до проверки значений,
 // даже если провайдер модели схему не соблюдает.
 func Decode[In any](args json.RawMessage) (In, error) {
-	var in In
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
-		return in, err
-	}
-	return in, nil
+	return tools.Decode[In](args)
 }
 
-// Result объявляет тул-результат из типа аргументов: схема строится тем же
+// объявляет тул-результат из типа аргументов: схема строится тем же
 // генератором, что у ядра, поэтому объявление не может разойтись с проверкой.
 func Result[In any](name, description string, timeoutMillis int, check func(In) error) (ResultSpec, error) {
-	raw, err := agenttools.SchemaOf[In]()
+	raw, err := tools.SchemaOf[In]()
 	if err != nil {
 		return ResultSpec{}, fmt.Errorf("tool %q schema: %w", name, err)
 	}
