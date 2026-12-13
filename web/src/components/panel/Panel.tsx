@@ -29,8 +29,10 @@ export function Panel({
   onClose,
   onResetConversation,
   onRefreshConversation,
+  refreshKey,
 }: {
   className?: string;
+  refreshKey?: number;
   admin: boolean;
   conversationId?: string;
   onClose?: () => void;
@@ -64,13 +66,13 @@ export function Panel({
         <CharacterCardView />
       </Tabs.Content>
       <Tabs.Content value="mood" className="flex-1 overflow-y-auto p-4">
-        <MoodCard />
+        <MoodCard refreshKey={refreshKey} />
       </Tabs.Content>
       <Tabs.Content value="memory" className="flex-1 overflow-y-auto p-4">
-        <MemoryPanel />
+        <MemoryPanel refreshKey={refreshKey} />
       </Tabs.Content>
       <Tabs.Content value="news" className="flex-1 overflow-y-auto p-4">
-        <NewsPanel conversationId={conversationId ?? ''} />
+        <NewsPanel conversationId={conversationId ?? ''} refreshKey={refreshKey} />
       </Tabs.Content>
       {admin && (
         <Tabs.Content value="admin" className="flex-1 overflow-y-auto p-4">

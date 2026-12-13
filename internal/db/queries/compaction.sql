@@ -61,6 +61,8 @@ from conversations c
 where c.updated_at_ms < sqlc.arg(before_ms)::bigint
   and (c.updated_at_ms, c.id) > (sqlc.arg(after_ms)::bigint, sqlc.arg(after_id)::text)
   and exists (select 1 from messages m where m.conversation_id = c.id)
+  -- служебные диалоги заданий живут под job: и сжимать их нечего: это транскрипт вызова модели
+  and c.user_id not like 'job:%'
 order by c.updated_at_ms, c.id
 limit sqlc.arg(row_limit);
 

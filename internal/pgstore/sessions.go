@@ -188,8 +188,17 @@ func (s *Store) LoadHistory(ctx context.Context, conversationID string) ([]core.
 		messages = append(messages, stored.Message)
 	}
 	settings := s.compaction
-	tail := compaction.Tail(messages, settings.TailMessages, settings.TailBudgetTokens)
-	return compaction.Assemble(previous, tail), nil
+	kept := compaction.Tail(messages, settings.TailMessages, settings.TailBudgetTokens)
+	if hasSummary {
+		// со сводкой модели уходит весь непокрытый отрезок: сжатие срабатывает раньше, чем он
+		// перерастёт порог, а обрезка по числу реплик молча теряла середину разговора
+		kept = compaction.Tail(messages, 0, compaction.HistoryGuardTokens)
+		if len(kept) < len(messages) && s.log != nil {
+			s.log.Warn("uncovered history is cut to the guard",
+				"conversation", conversationID, "dropped", len(messages)-len(kept))
+		}
+	}
+	return compaction.Assemble(previous, kept), nil
 }
 
 func (s *Store) fullHistory(ctx context.Context, conversationID string) ([]core.Message, error) {
@@ -197,15 +206,29 @@ func (s *Store) fullHistory(ctx context.Context, conversationID string) ([]core.
 	if err != nil {
 		return nil, fmt.Errorf("load history: %w", err)
 	}
-	messages := make([]core.Message, 0, len(rows))
+	all := make([]core.Message, 0, len(rows))
 	for _, row := range rows {
 		var parts []core.Part
 		if err := json.Unmarshal(row.Parts, &parts); err != nil {
 			return nil, fmt.Errorf("decode message parts: %w", err)
 		}
-		messages = append(messages, core.Message{Role: core.Role(row.Role), Parts: parts})
+		all = append(all, core.Message{Role: core.Role(row.Role), Parts: parts})
 	}
-	return messages, nil
+	// промпт пишется копией на каждый ход: истории нужна только последняя копия
+	last := -1
+	for index, message := range all {
+		if message.Role == core.RoleSystem {
+			last = index
+		}
+	}
+	kept := all[:0]
+	for index, message := range all {
+		if message.Role == core.RoleSystem && index != last {
+			continue
+		}
+		kept = append(kept, message)
+	}
+	return kept, nil
 }
 
 // отдаёт состояние последней сессии диалога: по нему фронт привязывается

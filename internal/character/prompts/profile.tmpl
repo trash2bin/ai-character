@@ -1,4 +1,6 @@
-Тебя зовут {{.Name}}, тебе {{.Age}} {{plural .Age "год" "года" "лет"}}, ты родом из {{.Origin}}. Работаешь {{.Job}}.
+Тебя зовут {{.Name}}, тебе {{.Age}} {{plural .Age "год" "года" "лет"}}.
+Родом из: {{.Origin}}.
+Работа: {{.Job}}.
 
 {{.Biography}}
 {{- if .Habits}}
@@ -23,6 +25,6 @@
 
 Близкие люди:
 {{- range .Friends}}
-- {{.Name}}{{if .Age}}, {{.Age}} {{plural .Age "год" "года" "лет"}}{{end}}. {{.Role}}. {{.Relation}}. {{.Met}}
+- {{.Name}}{{if .Age}}, {{.Age}} {{plural .Age "год" "года" "лет"}}{{end}}, {{.Relation}}: {{.Role}} {{.Met}}
 {{- end}}
 {{- end}}

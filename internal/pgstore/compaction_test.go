@@ -167,6 +167,59 @@ func TestPromptCopiesAreNotInTheContext(t *testing.T) {
 	}
 }
 
+// до сжатия модель получает весь непокрытый отрезок: обрезка по числу реплик теряла середину разговора
+func TestContextKeepsTheWholeUncoveredSegment(t *testing.T) {
+	store, conversationID := compactionStore(t)
+	ctx := context.Background()
+	seedDialog(t, store, conversationID, 10)
+	if _, err := store.SaveSummary(ctx, conversationID, compaction.Summary{Narrative: "жили были"}, 2); err != nil {
+		t.Fatalf("save summary: %v", err)
+	}
+	history, err := store.LoadHistory(ctx, conversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	// сводка плюс восемь реплик после неё, хотя хвост объявлен в две
+	if len(history) != 9 {
+		t.Fatalf("history = %d messages, want the summary and eight replies", len(history))
+	}
+	if partText(history[1]) != "реплика номер c" {
+		t.Fatalf("history starts at %q", partText(history[1]))
+	}
+}
+
+// откат возвращает сводку, и разговор после её границы снова уходит модели целиком
+func TestRolledBackContextKeepsTheMiddleOfTheDialog(t *testing.T) {
+	store, conversationID := compactionStore(t)
+	ctx := context.Background()
+	seedDialog(t, store, conversationID, 10)
+	first, err := store.SaveSummary(ctx, conversationID, compaction.Summary{Narrative: "первая"}, 2)
+	if err != nil {
+		t.Fatalf("save first summary: %v", err)
+	}
+	if _, err := store.SaveSummary(ctx, conversationID, compaction.Summary{Narrative: "вторая"}, 8); err != nil {
+		t.Fatalf("save second summary: %v", err)
+	}
+	rolled, ok, err := store.RollbackSummary(ctx, conversationID)
+	if err != nil || !ok {
+		t.Fatalf("rollback: %v, %v", err, ok)
+	}
+	if rolled.ID != first.ID {
+		t.Fatalf("rolled back to %d, want %d", rolled.ID, first.ID)
+	}
+	history, err := store.LoadHistory(ctx, conversationID)
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	// откаченная сводка плюс реплики с третьей по десятую
+	if len(history) != 9 {
+		t.Fatalf("history = %d messages, want the summary and eight replies", len(history))
+	}
+	if partText(history[1]) != "реплика номер c" {
+		t.Fatalf("history starts at %q", partText(history[1]))
+	}
+}
+
 func TestDerivedContextIsSummaryAndTail(t *testing.T) {
 	store, conversationID := compactionStore(t)
 	ctx := context.Background()
@@ -283,9 +336,9 @@ func TestRollbackSwitchesTheActiveSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load history: %v", err)
 	}
-	// откат меняет контекст, но не лог: сводка плюс хвост в два сообщения
-	if len(history) != 3 {
-		t.Fatalf("history = %d, want the rolled back summary and the tail", len(history))
+	// откат меняет контекст, но не лог: сводка плюс всё, что после её границы
+	if len(history) != 5 {
+		t.Fatalf("history = %d, want the rolled back summary and four replies", len(history))
 	}
 }
 
@@ -374,5 +427,68 @@ func TestMachineMessageWaitsForTheRunningSession(t *testing.T) {
 	}
 	if _, inserted, err := store.AppendMachineMessage(ctx, conversationID, publication); err != nil || !inserted {
 		t.Fatalf("insert during a pause: %v, inserted %t", err, inserted)
+	}
+}
+
+// промпт пишется копией на каждый ход: на возобновлении модели нужна только последняя копия
+func TestFullHistoryKeepsOnePromptCopy(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	seedConversation(t, store, "c1", 1)
+	messages := []core.Message{
+		{Role: core.RoleSystem, Parts: []core.Part{{Kind: "text", Text: "первый промпт"}}},
+		{Role: core.RoleUser, Parts: []core.Part{{Kind: "text", Text: "привет"}}},
+		{Role: core.RoleSystem, Parts: []core.Part{{Kind: "text", Text: "второй промпт"}}},
+		{Role: core.RoleAssistant, Parts: []core.Part{{Kind: "text", Text: "и тебе"}}},
+	}
+	if err := store.appendMessages(ctx, store.q, "c1", messages); err != nil {
+		t.Fatalf("append messages: %v", err)
+	}
+	history, err := store.fullHistory(ctx, "c1")
+	if err != nil {
+		t.Fatalf("full history: %v", err)
+	}
+	// затравка диалога пишет свою реплику, поэтому считаем не всё, а копии промпта
+	prompts := 0
+	for _, message := range history {
+		if message.Role == core.RoleSystem {
+			prompts++
+		}
+	}
+	if prompts != 1 {
+		t.Fatalf("prompt copies = %d, want one", prompts)
+	}
+	for _, message := range history {
+		if message.Role == core.RoleSystem && message.Parts[0].Text != "второй промпт" {
+			t.Fatalf("kept prompt = %q, want the last copy", message.Parts[0].Text)
+		}
+	}
+}
+
+// служебный диалог задания не сжимается: это транскрипт вызова модели, а не переписка
+func TestIdleConversationsSkipJobDialogs(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	seedConversation(t, store, "c1", 1)
+	if err := store.CreateConversation(ctx, core.Conversation{ID: "job1", UserID: "job:life:c1"}); err != nil {
+		t.Fatalf("create job conversation: %v", err)
+	}
+	if err := store.CommitTurn(ctx, core.SessionState{
+		ID: "s-job1", UserID: "job:life:c1", ConversationID: "job1",
+		Status: core.StatusSucceeded, CommitSeq: 1, UpdatedAtUnix: time.Now().Unix(),
+	}, []core.Message{textMessage(core.RoleUser, "служебный ход")}); err != nil {
+		t.Fatalf("commit job turn: %v", err)
+	}
+	conversations, err := store.IdleConversations(ctx, time.Now().Add(time.Hour), compaction.IdleCursor{}, 20)
+	if err != nil {
+		t.Fatalf("idle conversations: %v", err)
+	}
+	for _, conversation := range conversations {
+		if conversation.ID == "job1" {
+			t.Fatal("job dialog is offered for compaction")
+		}
+	}
+	if len(conversations) != 1 || conversations[0].ID != "c1" {
+		t.Fatalf("conversations = %+v, want the user dialog only", conversations)
 	}
 }

@@ -22,6 +22,12 @@ var (
 	untouchable   = map[string]bool{"boundaries": true, "profile": true, "rules": true}
 )
 
+// заметки и реакции копятся с каждым событием: без своего потолка они выбивают промпт за лимит
+const (
+	notesBudget     = 1200
+	reactionsBudget = 600
+)
+
 // город персонажа: профиль из справочника и знакомые места.
 type CityContext struct {
 	Name    string
@@ -103,11 +109,11 @@ func (c Context) blocks() (map[string]string, error) {
 	if len(c.Preferences) > 0 {
 		data["preferences"] = map[string][]string{"Preferences": c.Preferences}
 	}
-	if len(c.Reactions) > 0 {
-		data["reactions"] = map[string][]reaction.OnReply{"Reactions": c.Reactions}
+	if trimmed := trimReactions(c.Reactions, reactionsBudget); len(trimmed) > 0 {
+		data["reactions"] = map[string][]reaction.OnReply{"Reactions": trimmed}
 	}
-	if len(c.Notes) > 0 {
-		data["notes"] = map[string][]string{"Notes": c.Notes}
+	if lines := trimLines(c.Notes, notesBudget); len(lines) > 0 {
+		data["notes"] = map[string][]string{"Notes": lines}
 	}
 	// правила читаются последними: так они держатся лучше всего
 	if len(c.Rules) > 0 {
@@ -180,6 +186,39 @@ func Build(c Context, limit int) (string, error) {
 		}
 	}
 	return join(blocks, dropped), nil
+}
+
+// свежие записи важнее старых: бюджет считается с конца и по целым строкам.
+func trimLines(lines []string, budget int) []string {
+	if budget <= 0 {
+		return lines
+	}
+	total, from := 0, len(lines)
+	for from > 0 {
+		size := len(lines[from-1])
+		if total+size > budget {
+			break
+		}
+		total += size
+		from--
+	}
+	return lines[from:]
+}
+
+func trimReactions(reactions []reaction.OnReply, budget int) []reaction.OnReply {
+	if budget <= 0 {
+		return reactions
+	}
+	total, from := 0, len(reactions)
+	for from > 0 {
+		size := len(reactions[from-1].Reply)
+		if total+size > budget {
+			break
+		}
+		total += size
+		from--
+	}
+	return reactions[from:]
 }
 
 func join(blocks map[string]string, dropped map[string]bool) string {

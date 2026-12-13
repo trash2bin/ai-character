@@ -215,3 +215,16 @@ func TestPublishWritesOneNoteForTheCollapsedRemainder(t *testing.T) {
 		t.Fatalf("remainder ref = %q", writer.noteRefs[1])
 	}
 }
+
+// догон отдаёт одни и те же события дважды: строка остатка не должна повторять ссылки
+func TestUniqueOccurrencesKeepsOneRefPerSlot(t *testing.T) {
+	slot := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	occurrence := Occurrence{EventID: "kot", SlotAt: slot}
+	unique := uniqueOccurrences([]Occurrence{occurrence, occurrence})
+	if len(unique) != 1 {
+		t.Fatalf("unique = %d, want one", len(unique))
+	}
+	if ref := collapsedRef(unique); strings.Count(ref, "life:kot@") != 1 {
+		t.Fatalf("ref = %s", ref)
+	}
+}

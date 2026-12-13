@@ -180,6 +180,10 @@ func Estimate(prompt string, summary *Summary, tail []core.Message) int {
 	return total + tokensOf(tail)
 }
 
+// Потолок непокрытого отрезка в запросе: предохранитель на случай, когда сжатие не может помочь.
+// Это не порог сжатия, а предел того, что вообще отправляется модели.
+const HistoryGuardTokens = 60_000
+
 // Верхняя граница объёма сводки: пересказ и незакрытые линии.
 func SummaryReserve(settings Settings) int {
 	threads := settings.MaxThreads * summaryThreadRunes

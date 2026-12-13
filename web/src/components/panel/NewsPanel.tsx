@@ -8,7 +8,7 @@ function when(iso: string): string {
   return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
-export function NewsPanel({ conversationId }: { conversationId: string }) {
+export function NewsPanel({ conversationId, refreshKey }: { conversationId: string; refreshKey?: number }) {
   const [items, setItems] = useState<NewsItem[] | null>(null);
   const [status, setStatus] = useState('');
 
@@ -28,7 +28,7 @@ export function NewsPanel({ conversationId }: { conversationId: string }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   return (
     <div className="rounded-[13px] border border-line bg-surface-2 p-4">

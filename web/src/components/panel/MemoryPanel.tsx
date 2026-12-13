@@ -46,7 +46,7 @@ function when(at: string): string {
   return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
-export function MemoryPanel() {
+export function MemoryPanel({ refreshKey }: { refreshKey?: number }) {
   const [view, setView] = useState<MemoryFacts | null>(null);
   const [preferences, setPreferences] = useState<MemoryFact[]>([]);
   const [status, setStatus] = useState('');
@@ -69,7 +69,7 @@ export function MemoryPanel() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const remove = async (fact: MemoryFact) => {
     setBusy(true);

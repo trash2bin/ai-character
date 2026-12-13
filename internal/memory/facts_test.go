@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakeFactStore struct {
@@ -297,5 +298,32 @@ func TestWriteRefusesToReplaceAnotherProperty(t *testing.T) {
 	}
 	if len(store.replaced) != 0 {
 		t.Fatalf("replaced = %v", store.replaced)
+	}
+}
+
+type deadlineIndex struct {
+	budget time.Duration
+}
+
+func (d *deadlineIndex) IndexFact(ctx context.Context, _ string, _ int64, _ string) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("index without a deadline")
+	}
+	d.budget = time.Until(deadline)
+	return nil
+}
+
+// индексация идёт внутри тула: её бюджет короче таймаута вызова, иначе медленный провайдер гасит тул
+func TestFactIndexingFitsTheToolBudget(t *testing.T) {
+	index := &deadlineIndex{}
+	writer := &Writer{Store: validStore(), CharacterID: "nina", Index: index}
+	if _, err := writer.Write(context.Background(), "u1", "c1", WriteInput{
+		Subject: SubjectUser, Property: "работа", Value: "фельдшер", Importance: 4,
+	}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if index.budget <= 0 || index.budget > factIndexBudget {
+		t.Fatalf("index budget = %v, want up to %v", index.budget, factIndexBudget)
 	}
 }

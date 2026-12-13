@@ -31,7 +31,7 @@ function movement(change: MoodChange): string {
   return parts.join(', ');
 }
 
-export function MoodCard() {
+export function MoodCard({ refreshKey }: { refreshKey?: number }) {
   const [view, setView] = useState<MoodView | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,7 +47,7 @@ export function MoodCard() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const reset = async () => {
     setBusy(true);

@@ -98,6 +98,7 @@ export function useConversation() {
   const [serviceLines, setServiceLines] = useState<string[]>([]);
   const [statusText, setStatusText] = useState('');
   const [phase, setPhase] = useState<Phase>('loading');
+  const [turn, setTurn] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [sessionId, setSessionId] = useState('');
   const healedRef = useRef(false);
@@ -192,6 +193,7 @@ export function useConversation() {
       setStreamed('');
     }
     setStatusText('');
+    setTurn((current) => current + 1);
     setPhase((current) => (current === 'cancelled' || current === 'failed' ? current : 'idle'));
     // на накопленную очередь сервер уже начал следующий ход: клиент подхватывает его
     const state = await loadState(conversationId).catch(() => null);
@@ -490,6 +492,7 @@ export function useConversation() {
     draft,
     setDraft,
     serviceLines,
+    turn,
     hasOlder: Boolean(cursor),
     loadingOlder,
     send,

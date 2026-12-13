@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -320,6 +321,31 @@ func TestDisabledRuleStaysOutOfThePrompt(t *testing.T) {
 }
 
 // правила стоят последним блоком даже когда остальные блоки на месте
+// заметки копятся с каждым событием жизни: блок урезается по байтам, а не выпадает целиком
+func TestNotesAreTrimmedInsteadOfDropped(t *testing.T) {
+	context := fullContext()
+	for index := 0; index < 20; index++ {
+		context.Notes = append(context.Notes, "заметка "+strconv.Itoa(index)+" "+strings.Repeat("текст ", 20))
+	}
+	text, err := Build(context, 12000)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(text, "Заметки к разговору") {
+		t.Fatalf("notes block is gone: %d bytes", len(text))
+	}
+	if len(text) > 12000 {
+		t.Fatalf("prompt = %d bytes, the limit is 12000", len(text))
+	}
+	// свежие записи важнее старых: последняя на месте, первая уже нет
+	if !strings.Contains(text, "заметка 19 ") {
+		t.Fatal("the newest note is dropped")
+	}
+	if strings.Contains(text, "заметка 0 ") {
+		t.Fatal("the oldest note is kept over the budget")
+	}
+}
+
 func TestRulesAreTheLastBlock(t *testing.T) {
 	prompt, err := Build(fullContext(), 0)
 	if err != nil {

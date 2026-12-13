@@ -111,6 +111,8 @@ from conversations c
 where c.updated_at_ms < $1::bigint
   and (c.updated_at_ms, c.id) > ($2::bigint, $3::text)
   and exists (select 1 from messages m where m.conversation_id = c.id)
+  -- служебные диалоги заданий живут под job: и сжимать их нечего: это транскрипт вызова модели
+  and c.user_id not like 'job:%'
 order by c.updated_at_ms, c.id
 limit $4
 `

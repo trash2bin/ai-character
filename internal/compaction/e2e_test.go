@@ -161,8 +161,9 @@ func TestLongDialogIsCompactedTwiceAndRolledBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("history after rollback: %v", err)
 	}
-	if len(history) != 5 {
-		t.Fatalf("context after rollback = %d messages", len(history))
+	// откат возвращает разговор после границы первой сводки целиком: середину больше не режет хвост
+	if int64(len(history)) != 260-first.CoversUntilSeq+1 {
+		t.Fatalf("context after rollback = %d messages, want the summary and the whole uncovered segment", len(history))
 	}
 	page, _, err = store.LoadHistoryPage(ctx, conversationID, "", 300)
 	if err != nil {

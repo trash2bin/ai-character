@@ -113,6 +113,7 @@ export function App() {
           <Panel
             admin={admin}
             conversationId={chat.conversationId}
+            refreshKey={chat.turn}
             onResetConversation={chat.reset}
             onRefreshConversation={chat.refreshLatest}
           />
@@ -130,6 +131,7 @@ export function App() {
               <Panel
                 admin={admin}
                 conversationId={chat.conversationId}
+                refreshKey={chat.turn}
                 onClose={() => setPanelOpen(false)}
                 onResetConversation={chat.reset}
                 onRefreshConversation={chat.refreshLatest}

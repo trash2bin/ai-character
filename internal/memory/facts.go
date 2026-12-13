@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 )
 
 // FactStore хранит факты и знает, существует ли друг и реплика-источник.
@@ -18,6 +19,9 @@ type FactStore interface {
 	FactByID(ctx context.Context, userID string, id int64) (Fact, bool, error)
 	WriteFact(ctx context.Context, fact Fact, replaces int64) (int64, error)
 }
+
+// бюджет индексации факта: эмбеддинг идёт внутри тула, чей таймаут пять секунд.
+const factIndexBudget = 2 * time.Second
 
 // FactIndexer пишет факт в индекс, чтобы его нашли поиском.
 type FactIndexer interface {
@@ -112,9 +116,12 @@ func (w *Writer) Write(ctx context.Context, userID, conversationID string, input
 	if err != nil {
 		return WriteResult{}, err
 	}
-	// сбой индексации не отменяет запись: факт уже в базе и виден человеку
+	// сбой индексации не отменяет запись: факт уже в базе и виден человеку.
+	// бюджет короче таймаута тула, иначе медленный провайдер гасит вызов после успешной записи
 	if w.Index != nil {
-		if err := w.Index.IndexFact(ctx, userID, id, property+": "+value); err != nil && !errors.Is(err, ErrSearchDisabled) {
+		indexCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), factIndexBudget)
+		defer cancel()
+		if err := w.Index.IndexFact(indexCtx, userID, id, property+": "+value); err != nil && !errors.Is(err, ErrSearchDisabled) {
 			w.log().Warn("fact is not indexed", "fact", id, "error", err)
 		}
 	}

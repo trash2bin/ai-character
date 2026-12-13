@@ -106,6 +106,21 @@ func SourceRef(occurrence Occurrence) string {
 	return "life:" + occurrence.EventID + "@" + occurrence.SlotAt.UTC().Format(time.RFC3339)
 }
 
+// догон отдаёт одни и те же события дважды: строка остатка не должна повторять ссылки.
+func uniqueOccurrences(occurrences []Occurrence) []Occurrence {
+	seen := make(map[string]bool, len(occurrences))
+	unique := make([]Occurrence, 0, len(occurrences))
+	for _, occurrence := range occurrences {
+		ref := SourceRef(occurrence)
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		unique = append(unique, occurrence)
+	}
+	return unique
+}
+
 // ссылка на остаток строится из всех его событий, поэтому повторный догон не перепишет строку.
 func collapsedRef(collapsed []Occurrence) string {
 	refs := make([]string, 0, len(collapsed))
@@ -222,7 +237,7 @@ func (e *Engine) publish(ctx context.Context, conversationID string, result Resu
 		pending = left
 	}
 	published, collapsed := Split(pending, e.CatchUp.MaxPublications())
-	collapsed = append(result.Collapsed, collapsed...)
+	collapsed = uniqueOccurrences(append(result.Collapsed, collapsed...))
 	if len(published) == 0 && len(collapsed) == 0 {
 		return
 	}
