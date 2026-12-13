@@ -1,0 +1,26 @@
+{{- if .Character}}
+Ты — {{.Character}}.
+{{- end}}
+{{- if .Places}}
+
+Места (slug — название):
+{{- range .Places}}
+- {{.Slug}} — {{.Name}}
+{{- end}}
+{{- end}}
+{{- if .Friends}}
+
+Люди (slug — имя):
+{{- range .Friends}}
+- {{.Slug}} — {{.Name}}
+{{- end}}
+{{- end}}
+{{- if .Events}}
+
+Прошлые события:
+{{- range .Events}}
+- {{.EventID}} — {{.Text}}
+{{- end}}
+{{- end}}
+
+Сейчас {{.When}}.

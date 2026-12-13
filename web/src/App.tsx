@@ -85,6 +85,7 @@ export function App() {
 
         <MessageList
           messages={chat.messages}
+          conversationId={chat.conversationId}
           phase={chat.phase}
           streaming={chat.streaming}
           hasStreamedText={chat.hasStreamedText}
@@ -109,7 +110,12 @@ export function App() {
 
       {wide ? (
         <aside className="w-[20.5rem] shrink-0 border-l border-line bg-surface">
-          <Panel admin={admin} conversationId={chat.conversationId} onResetConversation={chat.reset} />
+          <Panel
+            admin={admin}
+            conversationId={chat.conversationId}
+            onResetConversation={chat.reset}
+            onRefreshConversation={chat.refreshLatest}
+          />
         </aside>
       ) : (
         panelOpen && (
@@ -126,6 +132,7 @@ export function App() {
                 conversationId={chat.conversationId}
                 onClose={() => setPanelOpen(false)}
                 onResetConversation={chat.reset}
+                onRefreshConversation={chat.refreshLatest}
               />
             </aside>
           </>

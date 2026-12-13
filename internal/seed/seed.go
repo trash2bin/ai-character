@@ -31,9 +31,8 @@ type characterSpec struct {
 }
 
 type temperament struct {
-	Baseline character.Mood             `yaml:"mood_baseline"`
-	Label    string                     `yaml:"label"`
-	Limits   map[string]character.Limit `yaml:"adaptation_defaults"`
+	Baseline character.Mood `yaml:"mood_baseline"`
+	Label    string         `yaml:"label"`
 }
 
 type friendSpec struct {
@@ -63,7 +62,7 @@ type topicSpec struct {
 	Synonyms []string `yaml:"synonyms"`
 }
 
-// читает профиль и словарь тем: веса тем принадлежат адаптации и здесь не нужны.
+// читает профиль и словарь тем: весов у тем нет, важность решает модель по разговору.
 func LoadCharacter(characterPath, topicsPath string) (character.Snapshot, error) {
 	var file characterFile
 	if err := decode(characterPath, &file); err != nil {
@@ -88,7 +87,6 @@ func LoadCharacter(characterPath, topicsPath string) (character.Snapshot, error)
 			Temperament: character.Temperament{
 				Baseline: file.Character.Temperament.Baseline,
 				Label:    file.Character.Temperament.Label,
-				Limits:   file.Character.Temperament.Limits,
 			},
 		},
 		Friends: make([]character.Friend, 0, len(file.Friends)),

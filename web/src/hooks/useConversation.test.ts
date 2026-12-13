@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, Page, State } from '../lib/api';
-import { installFetch, json, openStream } from '../test/mockFetch';
+import { installFetch, eventFrame, json, openStream, scriptedStream } from '../test/mockFetch';
 import { useConversation } from './useConversation';
 
 const conversationId = 'c-test';
@@ -44,6 +44,13 @@ async function until(check: () => void, ticks = 200): Promise<void> {
 async function tick(ms = 3000): Promise<void> {
   await act(async () => {
     vi.advanceTimersByTime(ms);
+  });
+}
+
+// текст потока показывается раз в кадр: ждём кадр, а не микрозадачи
+async function frame(ms = 40): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
 
@@ -154,5 +161,155 @@ describe('useConversation', () => {
 
     await until(() => expect(result.current.phase).toBe('idle'));
     expect(texts(result.current.messages)).toEqual(['первый вопрос', 'ответ', 'вторая реплика']);
+  });
+
+  it('возвращает текст реплики в поле ввода при сбое хода', async () => {
+    const stream = scriptedStream();
+    installFetch({
+      'GET /api/character': () => json({}),
+      'GET /api/conversations/c-test': () => json(state()),
+      'GET /api/conversations/c-test/messages': () => json(page([fromNina(1, 'привет')])),
+      'POST /api/conversations/c-test/messages': () => json({ conversation_id: conversationId, session_id: 's-1' }),
+      'GET /api/sessions/s-1/events': () => stream.response,
+    });
+
+    const { result } = renderHook(() => useConversation());
+    await until(() => expect(result.current.phase).toBe('idle'));
+
+    await act(async () => {
+      await result.current.send('как дела?');
+    });
+    await until(() => expect(result.current.phase).toBe('waiting'));
+    expect(result.current.draft).toBe('');
+
+    await act(async () => {
+      stream.push(eventFrame('1', { session_id: 's-1', kind: 'failed', error: 'модель не ответила' }));
+    });
+    await until(() => expect(result.current.phase).toBe('failed'));
+
+    expect(result.current.draft).toBe('как дела?');
+  });
+
+  it('не затирает начатую реплику при сбое хода', async () => {
+    const stream = scriptedStream();
+    installFetch({
+      'GET /api/character': () => json({}),
+      'GET /api/conversations/c-test': () => json(state()),
+      'GET /api/conversations/c-test/messages': () => json(page([fromNina(1, 'привет')])),
+      'POST /api/conversations/c-test/messages': () => json({ conversation_id: conversationId, session_id: 's-1' }),
+      'GET /api/sessions/s-1/events': () => stream.response,
+    });
+
+    const { result } = renderHook(() => useConversation());
+    await until(() => expect(result.current.phase).toBe('idle'));
+
+    await act(async () => {
+      await result.current.send('как дела?');
+    });
+    await until(() => expect(result.current.phase).toBe('waiting'));
+
+    await act(async () => {
+      result.current.setDraft('уже пишу другое');
+    });
+    await act(async () => {
+      stream.push(eventFrame('1', { session_id: 's-1', kind: 'failed', error: 'модель не ответила' }));
+    });
+    await until(() => expect(result.current.phase).toBe('failed'));
+
+    expect(result.current.draft).toBe('уже пишу другое');
+  });
+
+  it('продолжает ответ после переподключения и не оставляет обрезанный дубль', async () => {
+    const first = scriptedStream();
+    const second = scriptedStream();
+    const streams = [first, second];
+    let history = page([fromUser(1, 'как дела?')]);
+    let currentState = state({ status: 'running', session_id: 's-1', busy: true });
+    const calls = installFetch({
+      'GET /api/character': () => json({}),
+      'GET /api/conversations/c-test': () => json(currentState),
+      'GET /api/conversations/c-test/messages': () => json(history),
+      'GET /api/sessions/s-1/events': () => streams.shift()!.response,
+    });
+
+    const { result } = renderHook(() => useConversation());
+    await until(() => expect(result.current.phase).toBe('waiting'));
+
+    await act(async () => {
+      first.push(eventFrame('1', { session_id: 's-1', kind: 'text', text: 'Привет, ' }));
+    });
+    await frame();
+    expect(texts(result.current.messages)).toEqual(['как дела?', 'Привет, ']);
+
+    // обрыв: клиент догоняет с последнего номера, показанный текст при этом остаётся
+    await act(async () => {
+      first.close();
+    });
+    await until(() => expect(calls.filter((call) => call.path === '/api/sessions/s-1/events')).toHaveLength(2));
+
+    await act(async () => {
+      second.push(eventFrame('2', { session_id: 's-1', kind: 'text', text: 'как дела' }));
+    });
+    await frame();
+    expect(texts(result.current.messages)).toEqual(['как дела?', 'Привет, как дела']);
+
+    // история догнала поток: полный ответ остаётся один, обрезанного рядом нет
+    history = page([fromUser(1, 'как дела?'), fromNina(2, 'Привет, как дела')]);
+    currentState = state();
+    await act(async () => {
+      second.push(eventFrame('3', { session_id: 's-1', kind: 'final_text', text: 'Привет, как дела' }));
+      second.push(eventFrame('4', { session_id: 's-1', kind: 'completed' }));
+    });
+    await until(() => expect(result.current.phase).toBe('idle'));
+
+    expect(texts(result.current.messages)).toEqual(['как дела?', 'Привет, как дела']);
+  });
+
+  it('чистит накопленный текст на reset от транспорта', async () => {
+    const stream = scriptedStream();
+    installFetch({
+      'GET /api/character': () => json({}),
+      'GET /api/conversations/c-test': () => json(state({ status: 'running', session_id: 's-1', busy: true })),
+      'GET /api/conversations/c-test/messages': () => json(page([fromUser(1, 'вопрос')])),
+      'GET /api/sessions/s-1/events': () => stream.response,
+    });
+
+    const { result } = renderHook(() => useConversation());
+    await until(() => expect(result.current.phase).toBe('waiting'));
+
+    await act(async () => {
+      stream.push(eventFrame('1', { session_id: 's-1', kind: 'text', text: 'черновик' }));
+    });
+    await frame();
+    expect(result.current.hasStreamedText).toBe(true);
+
+    await act(async () => {
+      stream.push(eventFrame('2', { session_id: 's-1', kind: 'reset' }, 'reset'));
+    });
+    await frame();
+
+    expect(result.current.hasStreamedText).toBe(false);
+    expect(texts(result.current.messages)).toEqual(['вопрос']);
+  });
+
+  it('отличает сохранённую реплику от пузыря, которого ещё нет в истории', async () => {
+    const stream = scriptedStream();
+    installFetch({
+      'GET /api/character': () => json({}),
+      'GET /api/conversations/c-test': () => json(state({ status: 'running', session_id: 's-1', busy: true })),
+      'GET /api/conversations/c-test/messages': () => json(page([fromNina(2, 'привет')])),
+      'GET /api/sessions/s-1/events': () => stream.response,
+    });
+
+    const { result } = renderHook(() => useConversation());
+    await until(() => expect(result.current.phase).toBe('waiting'));
+
+    await act(async () => {
+      stream.push(eventFrame('1', { session_id: 's-1', kind: 'text', text: 'печатаю' }));
+    });
+    await frame();
+
+    expect(result.current.messages[0]).toMatchObject({ seq: 2, pending: false });
+    expect(result.current.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'печатаю', pending: true });
   });
 });

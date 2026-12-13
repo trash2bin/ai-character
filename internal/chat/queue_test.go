@@ -102,6 +102,32 @@ func TestRunQueueAnswersForgottenReplies(t *testing.T) {
 	t.Fatal("queued reply was not answered by the sweep")
 }
 
+// занятый диалог реплику не теряет: она ждёт ответа и уходит в лог со стартом хода
+func TestQueuedReplyIsAnsweredAfterTheBusyFlagDrops(t *testing.T) {
+	storage := &fakeStore{owner: "u1"}
+	agentImpl := &fakeAgent{}
+	service := newService(agentImpl, storage)
+
+	service.Busy.Enter("c1")
+	turn, err := service.Send(context.Background(), "u1", "c1", "да ладно, лучше расскажи про погоду")
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !turn.Queued {
+		t.Fatalf("turn = %+v, want a queued reply", turn)
+	}
+	if agentImpl.starts() != 0 {
+		t.Fatalf("started = %d, want no turn while the dialog is busy", agentImpl.starts())
+	}
+
+	service.Busy.Leave("c1")
+	service.flush(context.Background(), "c1")
+
+	if agentImpl.starts() != 1 {
+		t.Fatalf("started = %d, want the queued reply answered once", agentImpl.starts())
+	}
+}
+
 // состояние диалога сообщает число ждущих реплик
 func TestStateCountsQueuedReplies(t *testing.T) {
 	storage := &fakeStore{owner: "u1", pending: []string{"одна", "две"}}

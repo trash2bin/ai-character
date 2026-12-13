@@ -72,55 +72,6 @@ func (q *Queries) InsertVersion(ctx context.Context, arg InsertVersionParams) er
 	return err
 }
 
-const listActiveFriends = `-- name: ListActiveFriends :many
-select slug, name, age, kind, role, relation, warmth, met, archived
-from character_friends
-where character_id = $1 and not archived
-order by warmth desc, slug
-`
-
-type ListActiveFriendsRow struct {
-	Slug     string
-	Name     string
-	Age      int32
-	Kind     FriendKind
-	Role     string
-	Relation string
-	Warmth   float64
-	Met      string
-	Archived bool
-}
-
-func (q *Queries) ListActiveFriends(ctx context.Context, characterID string) ([]ListActiveFriendsRow, error) {
-	rows, err := q.db.Query(ctx, listActiveFriends, characterID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveFriendsRow
-	for rows.Next() {
-		var i ListActiveFriendsRow
-		if err := rows.Scan(
-			&i.Slug,
-			&i.Name,
-			&i.Age,
-			&i.Kind,
-			&i.Role,
-			&i.Relation,
-			&i.Warmth,
-			&i.Met,
-			&i.Archived,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAllRules = `-- name: ListAllRules :many
 select slug, text, enabled, position
 from character_rules

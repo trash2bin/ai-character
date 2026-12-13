@@ -49,14 +49,26 @@ order by importance desc, id;
 select id, subject_kind, subject_ref, property, value, importance, created_at
 from memory_facts
 where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user'
+  and not (property = 'manner' or property like 'manner:%')
+order by importance desc, id;
+
+-- name: ListActiveMannerFacts :many
+select id, subject_kind, subject_ref, property, value, importance, created_at
+from memory_facts
+where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user'
+  and (property = 'manner' or property like 'manner:%')
 order by importance desc, id;
 
 -- name: CountActiveFacts :one
-select count(*) from memory_facts where user_id = sqlc.arg(user_id) and status = 'active';
+select count(*) from memory_facts
+where user_id = sqlc.arg(user_id) and status = 'active'
+  -- предпочтения к манере считаются отдельно: у них свой блок контекста
+  and not (property = 'manner' or property like 'manner:%');
 
 -- name: CountActiveUserFacts :one
 select count(*) from memory_facts
-where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user';
+where user_id = sqlc.arg(user_id) and status = 'active' and subject_kind = 'user'
+  and not (property = 'manner' or property like 'manner:%');
 
 
 -- name: DeactivateConversationIndex :exec
@@ -146,4 +158,5 @@ select f.property, f.value, f.subject_kind, coalesce(cf.name, '')::text as frien
 from memory_facts f
 left join character_friends cf on cf.character_id = sqlc.arg(character_id) and cf.slug = f.subject_ref
 where f.user_id = sqlc.arg(user_id) and f.status = 'active' and f.subject_kind in ('character', 'friend')
+  and (f.subject_kind = 'character' or (cf.slug is not null and not cf.archived))
 order by f.importance desc, f.id;

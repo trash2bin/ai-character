@@ -1,4 +1,4 @@
-// Команда наката схемы: up, down, status, version. Отдельный бинарь, чтобы API не катил
+// Команда наката схемы: up, down, down-to, status, version. Отдельный бинарь, чтобы API не катил
 // миграции на старте: накат видно в логах и можно откатить.
 package main
 
@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/trash2bin/ai-character/internal/config"
@@ -24,8 +25,8 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) != 2 {
-		return errors.New("usage: migrate <up|down|status|version>")
+	if len(os.Args) < 2 {
+		return errors.New("usage: migrate <up|down|down-to|status|version> [version]")
 	}
 	cfg, err := config.LoadDB(config.FromEnv())
 	if err != nil {
@@ -49,6 +50,16 @@ func run() error {
 		fmt.Printf("schema version: %d\n", version)
 	case "down":
 		version, err := migrate.Down(ctx, pool)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("schema version: %d\n", version)
+	case "down-to":
+		target, err := strconv.ParseInt(os.Args[2], 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse target version: %w", err)
+		}
+		version, err := migrate.DownTo(ctx, pool, target)
 		if err != nil {
 			return err
 		}

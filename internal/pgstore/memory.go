@@ -23,6 +23,9 @@ import (
 // фактов о близких в контексте немного: они дополняют канон, а не заменяют его
 const loreFactsLimit = 10
 
+// предпочтений к манере в контексте тоже немного: это просьбы, а не описание человека
+const mannerFactsLimit = 10
+
 // уникальный индекс активного факта: конфликт приходит сюда, а не проверкой перед вставкой.
 const uniqueViolation = "23505"
 
@@ -306,12 +309,23 @@ func (s *Store) FactsForPrompt(ctx context.Context, conversationID string, limit
 		return character.PromptFacts{}, fmt.Errorf("facts for the prompt: %w", err)
 	}
 	facts := character.PromptFacts{About: make([]string, 0, limit), Limit: limit}
+	facts.Manner = make([]string, 0, mannerFactsLimit)
 	for _, row := range rows {
 		if len(facts.About) == limit {
 			break
 		}
 		// в контекст идут только слова: числа и веса остаются в базе
 		facts.About = append(facts.About, row.Property+": "+row.Value)
+	}
+	manner, err := s.q.ListActiveMannerFacts(ctx, userID)
+	if err != nil {
+		return character.PromptFacts{}, fmt.Errorf("preferences for the prompt: %w", err)
+	}
+	for _, row := range manner {
+		if len(facts.Manner) == mannerFactsLimit {
+			break
+		}
+		facts.Manner = append(facts.Manner, row.Value)
 	}
 	count, err := s.q.CountActiveUserFacts(ctx, userID)
 	if err != nil {

@@ -3,6 +3,7 @@ package life
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -269,5 +270,26 @@ func TestCatchUpHealsAndPublishes(t *testing.T) {
 	}
 	if len(result.Published) != 1 || result.Published[0].EventID != "a" {
 		t.Fatalf("published = %+v, want the healed event", result.Published)
+	}
+}
+
+// проживание часов гонит те же слоты, что и реальная пауза, но не ждёт времени
+func TestAdvanceRunsTheSlotsOfTheSkippedHours(t *testing.T) {
+	store := newFakeStore()
+	service := NewService(store, time.UTC, 3, 168)
+	now := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
+	service.UseClock(func() time.Time { return now })
+	if _, err := service.CatchUp(context.Background(), "c1"); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	result, err := service.Advance(context.Background(), "c1", 5)
+	if err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	if result.FirstRun || result.Slots != 5 {
+		t.Fatalf("result = %+v, want five slots", result)
+	}
+	if _, err := service.Advance(context.Background(), "c1", 0); !errors.Is(err, ErrInvalidAdvance) {
+		t.Fatalf("zero hours: %v", err)
 	}
 }

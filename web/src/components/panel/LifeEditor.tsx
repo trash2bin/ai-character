@@ -1,6 +1,7 @@
-// Форма события жизни: список, правка и переключатели арок.
+// Форма события жизни: список, правка, переключатели арок и проживание часов.
 import { useEffect, useState } from 'react';
 import {
+  advanceLife,
   ApiError,
   loadLife,
   saveLifeArc,
@@ -43,7 +44,13 @@ const EMPTY: LifeEventInput = {
   active: true,
 };
 
-export function LifeEditor() {
+export function LifeEditor({
+  conversationId,
+  onRefreshConversation,
+}: {
+  conversationId?: string;
+  onRefreshConversation?: () => Promise<unknown>;
+}) {
   const [catalog, setCatalog] = useState<LifeCatalog | null>(null);
   const [status, setStatus] = useState('');
   const [draft, setDraft] = useState<{ slug: string; input: LifeEventInput } | null>(null);
@@ -125,6 +132,8 @@ export function LifeEditor() {
         Выключенное событие не выпадает, но остаётся в истории. Арки переключаются здесь же.
       </p>
       <span className="mt-1 block text-[11px] text-muted">{status}</span>
+
+      <AdvanceLife conversationId={conversationId} onRefresh={onRefreshConversation} />
 
       {catalog?.arcs && catalog.arcs.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -324,6 +333,78 @@ export function LifeEditor() {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+const HOURS_DEFAULT = 12;
+const HOURS_MAX = 168;
+
+// проживает часы жизни: слоты, события и публикации идут тем же путём, что при паузе
+function AdvanceLife({ conversationId, onRefresh }: { conversationId?: string; onRefresh?: () => Promise<unknown> }) {
+  const [hours, setHours] = useState(String(HOURS_DEFAULT));
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    const value = Number(hours);
+    if (hours.trim() === '' || !Number.isInteger(value) || value < 1 || value > HOURS_MAX) {
+      setStatus('Часы: целое число от 1 до 168');
+      return;
+    }
+    if (!conversationId) {
+      setStatus('Нужен открытый диалог');
+      return;
+    }
+    setBusy(true);
+    setStatus('Проживаю…');
+    try {
+      const result = await advanceLife(conversationId, value);
+      const parts = [`Прожито слотов: ${result.slots}`, `опубликовано событий: ${result.published}`];
+      if (result.collapsed > 0) parts.push(`схлопнуто: ${result.collapsed}`);
+      if (result.first_run) parts.push('первый запуск');
+      setStatus(parts.join(', '));
+      await onRefresh?.().catch(() => undefined);
+    } catch (error) {
+      setStatus(
+        error instanceof ApiError && error.status === 404 ? 'Недоступно: сервер запущен без ADMIN_MODE' : 'Не получилось',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-lg border border-line p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="life-hours" className="text-[12px] text-muted">
+          Часов
+        </label>
+        <input
+          id="life-hours"
+          value={hours}
+          onChange={(event) => setHours(event.target.value)}
+          type="number"
+          min={1}
+          max={HOURS_MAX}
+          className="w-20 rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px] outline-none focus:border-accent"
+          aria-label="часы жизни"
+        />
+        <button
+          type="button"
+          onClick={() => void run()}
+          disabled={busy}
+          className="rounded-lg border border-accent px-3 py-1.5 text-[12px] text-text disabled:opacity-60"
+        >
+          Прожить
+        </button>
+      </div>
+      <p className="mt-1 text-[11px] leading-relaxed text-muted">
+        Сдвигает время жизни персонажа: слоты идут вперёд, события и публикации тоже.
+      </p>
+      <span className="mt-1 block text-[11px] text-muted" aria-live="polite">
+        {status}
+      </span>
     </div>
   );
 }

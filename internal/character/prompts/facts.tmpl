@@ -1,4 +1,4 @@
-Что ты знаешь о человеке ({{.Total}}{{if and .Limit (le .Total .Limit)}} из {{.Limit}}{{end}}):
+Что ты знаешь о человеке ({{.Total}}{{if .Limit}} из {{.Limit}}{{end}}):
 {{- range .Facts}}
 - {{.}}
 {{- end}}

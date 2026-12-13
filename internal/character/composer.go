@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+
+	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
 // то, что нужно сборке контекста от хранилища.
@@ -33,6 +35,9 @@ type Writer interface {
 	SaveCharacter(ctx context.Context, snapshot Snapshot) (int, bool, error)
 }
 
+// сколько последних реакций попадает в контекст: свежие важнее старых.
+const reactionsLimit = 5
+
 // даёт метку настроения и причину последнего изменения.
 type MoodReader interface {
 	MoodLine(ctx context.Context, characterID string) (MoodLine, error)
@@ -48,12 +53,23 @@ type NotesReader interface {
 	NoteLines(ctx context.Context, conversationID string, limit int) ([]string, error)
 }
 
-// факты для контекста: о человеке и о его близких раздельно, счёт только по первым.
+// факты для контекста: о человеке, о близких и о манере раздельно, счёт только по первым.
 type PromptFacts struct {
-	About []string
-	Kin   []string
-	Total int
-	Limit int
+	About  []string
+	Kin    []string
+	Manner []string
+	Total  int
+	Limit  int
+}
+
+// город персонажа: он живёт в конкретном месте, и это видно в контексте.
+type CityReader interface {
+	CityName(ctx context.Context) (string, error)
+}
+
+// реакции человека на реплики персонажа: они приходят в контекст событием, а не числами.
+type ReactionsReader interface {
+	ReactionsForPrompt(ctx context.Context, conversationID string, limit int) ([]reaction.OnReply, error)
 }
 
 type FactsReader interface {
@@ -76,6 +92,10 @@ type Composer struct {
 	Facts FactsReader
 	// FactsLimit это потолок активных фактов, от него считается давление на лимит.
 	FactsLimit int
+	// Reactions необязателен: без него в контексте нет реакций на реплики.
+	Reactions ReactionsReader
+	// City необязателен: без него в контексте нет блока города.
+	City CityReader
 	// Log необязателен: без него причины пропущенных блоков не видны
 	Log   *slog.Logger
 	ID    string
@@ -199,10 +219,27 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 		// факты не блокируют ответ: без них блок просто отсутствует
 		if facts, err := c.Facts.FactsForPrompt(ctx, conversationID, limit); err == nil {
 			context.Facts, context.Kin = facts.About, facts.Kin
+			context.Preferences = facts.Manner
 			context.FactsTotal, context.FactsLimit = facts.Total, limit
 			context.Pressure = pressureOnFacts(facts.Total, limit)
 		} else if c.Log != nil {
 			c.Log.Warn("facts are not in the context", "conversation", conversationID, "error", err)
+		}
+	}
+	if c.City != nil {
+		// город не блокирует ответ: без справочника блок просто отсутствует
+		if name, err := c.City.CityName(ctx); err == nil {
+			context.City = name
+		} else if c.Log != nil {
+			c.Log.Warn("city is not in the context", "error", err)
+		}
+	}
+	if c.Reactions != nil && conversationID != "" {
+		// реакции не блокируют ответ: без них блок просто отсутствует
+		if lines, err := c.Reactions.ReactionsForPrompt(ctx, conversationID, reactionsLimit); err == nil {
+			context.Reactions = lines
+		} else if c.Log != nil {
+			c.Log.Warn("reactions are not in the context", "conversation", conversationID, "error", err)
 		}
 	}
 	if c.Notes != nil && conversationID != "" {

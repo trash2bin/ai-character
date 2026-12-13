@@ -37,6 +37,15 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	if !exists("memory_facts") || !exists("memory_fact_history") || !exists("memory_index") {
 		t.Fatal("migrations did not create the memory tables")
 	}
+	// числовой профиль манеры убран: таблиц адаптации быть не должно
+	for _, table := range []string{"adaptation_params", "adaptation_topics", "adaptation_history"} {
+		if exists(table) {
+			t.Fatalf("%s survived the drop migration", table)
+		}
+	}
+	if !exists("message_reactions") {
+		t.Fatal("migrations did not create the reactions table")
+	}
 
 	if _, err := migrate.Down(ctx, pool); err != nil {
 		t.Fatalf("down: %v", err)
@@ -45,7 +54,7 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 		"news_items", "news_sources", "news_source_state", "city_places", "conversation_news",
 		"conversation_notes", "conversation_summaries", "compaction_runs",
 		"character_rules", "pending_messages", "life_generation",
-		"memory_facts", "memory_fact_history", "memory_index",
+		"memory_facts", "memory_fact_history", "memory_index", "message_reactions",
 	}
 	for _, table := range tables {
 		if exists(table) {
@@ -57,10 +66,13 @@ func TestSchemaRollsBackAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-	if version < 10 {
-		t.Fatalf("version = %d, want the memory schema back", version)
+	if version < 13 {
+		t.Fatalf("version = %d, want the current schema back", version)
 	}
-	for _, table := range []string{"news_items", "conversation_notes", "conversation_summaries", "compaction_runs", "memory_index"} {
+	for _, table := range []string{
+		"news_items", "conversation_notes", "conversation_summaries", "compaction_runs", "memory_index",
+		"message_reactions",
+	} {
 		if !exists(table) {
 			t.Fatalf("%s is missing after the second up", table)
 		}

@@ -104,8 +104,14 @@ func TestIdentityRejectsForgedCookie(t *testing.T) {
 	if len(users.all()) != 0 {
 		t.Fatalf("user created for a forged cookie: %v", users.all())
 	}
-	if len(recorder.Result().Cookies()) != 0 {
-		t.Fatal("cookie was issued for a forged request")
+	// подделанная cookie не выдаёт новую идентичность, но и не остаётся жить:
+	// она гасится, чтобы повторный запрос начал с чистого листа
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge >= 0 || cookies[0].Value != "" {
+		t.Fatalf("cookie was not cleared: %+v", cookies)
+	}
+	if recorder.Header().Get("X-Identity-Reset") != "1" {
+		t.Fatal("response does not tell the client to retry with a new identity")
 	}
 	if seen != "" {
 		t.Fatalf("handler ran with user %q", seen)

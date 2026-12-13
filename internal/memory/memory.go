@@ -43,6 +43,14 @@ type Source struct {
 	Seq            int64
 }
 
+// MannerProperty помечает предпочтение к манере общения: свойство живёт отдельным блоком контекста.
+const MannerProperty = "manner"
+
+// IsManner отвечает, предпочтение это или обычный факт: у предпочтения есть имя после двоеточия.
+func IsManner(property string) bool {
+	return property == MannerProperty || strings.HasPrefix(property, MannerProperty+":")
+}
+
 // Fact запомненное свойство субъекта вместе с источником.
 type Fact struct {
 	ID         int64

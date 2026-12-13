@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"time"
 
 	kstore "github.com/trash2bin/agentygo/store"
 
@@ -273,5 +274,29 @@ func TestMoodDoesNotTouchTheProfile(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("mood changed the canon")
+	}
+}
+
+// затухание не подменяет причину: модель видит, что именно сдвинуло настроение
+func TestDecayKeepsTheReasonOfTheChange(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	id := seededMood(t, store)
+	service := &mood.Service{Store: store, CharacterID: id, Settings: mood.Settings{
+		HalfLife: time.Hour, MaxDeltaPerTurn: 0.3, JournalThreshold: 0.001,
+	}}
+	if _, _, err := service.ApplyEvent(ctx, "life:e1@slot", "смена закрыла сеанс", mood.Delta{Valence: 0.4}); err != nil {
+		t.Fatalf("apply event: %v", err)
+	}
+	// затухание пишет запись времени: она не должна стать причиной
+	if _, err := store.MoodState(ctx, id); err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	line, err := store.MoodLine(ctx, id)
+	if err != nil {
+		t.Fatalf("line: %v", err)
+	}
+	if line.Reason != "смена закрыла сеанс" {
+		t.Fatalf("reason = %q, want the event", line.Reason)
 	}
 }

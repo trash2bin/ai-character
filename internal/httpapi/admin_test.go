@@ -54,6 +54,10 @@ type fakeConversations struct {
 	err   error
 }
 
+func (f *fakeConversations) ConversationOwner(context.Context, string) (string, error) {
+	return "", nil
+}
+
 func (f *fakeConversations) ResetConversation(_ context.Context, userID, conversationID string) error {
 	if f.err != nil {
 		return f.err

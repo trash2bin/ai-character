@@ -185,8 +185,8 @@ func TestDerivedContextIsSummaryAndTail(t *testing.T) {
 	if history[0].Role != core.RoleSystem || history[0].Parts[0].Text == "" {
 		t.Fatal("the first message is not the summary")
 	}
-	if textOfParts(history[1]) != "реплика номер e" {
-		t.Fatalf("tail starts at %q", textOfParts(history[1]))
+	if partText(history[1]) != "реплика номер e" {
+		t.Fatalf("tail starts at %q", partText(history[1]))
 	}
 	// сводка и заметки не попадают в видимый лог
 	page, _, err := store.LoadHistoryPage(ctx, conversationID, "", 20)
@@ -221,7 +221,7 @@ func TestCompactionDoesNotChangeTheLog(t *testing.T) {
 		t.Fatalf("page changed: %d vs %d messages", len(before), len(after))
 	}
 	for i := range before {
-		if before[i].Seq != after[i].Seq || textOfParts(before[i].Message) != textOfParts(after[i].Message) {
+		if before[i].Seq != after[i].Seq || partText(before[i].Message) != partText(after[i].Message) {
 			t.Fatalf("message %d changed after compaction", i)
 		}
 	}
@@ -336,7 +336,7 @@ func TestCompactionLockIsSingleHolder(t *testing.T) {
 	unlockSecond()
 }
 
-func textOfParts(message core.Message) string {
+func partText(message core.Message) string {
 	if len(message.Parts) == 0 {
 		return ""
 	}

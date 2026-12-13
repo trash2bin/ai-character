@@ -83,3 +83,6 @@ join news_items n on n.id = c.news_id
 join news_sources s on s.id = n.source_id
 where c.conversation_id = $1
 order by n.published_at desc;
+
+-- name: CityName :one
+select name from city_places where kind = 'city' order by id limit 1;

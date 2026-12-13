@@ -37,6 +37,7 @@ describe('MemoryPanel', () => {
     installFetch({
       'GET /api/character': () => json(card),
       'GET /api/memory': () => json(facts),
+      'GET /api/preferences': () => json({ preferences: [] }),
     });
 
     render(<MemoryPanel />);
@@ -53,6 +54,7 @@ describe('MemoryPanel', () => {
     const calls = installFetch({
       'GET /api/character': () => json(card),
       'GET /api/memory': () => (deleted ? json({ facts: [], total: 0 }) : json(facts)),
+      'GET /api/preferences': () => json({ preferences: [] }),
       'DELETE /api/memory/1': () => {
         deleted = true;
         return new Response(null, { status: 204 });
@@ -72,6 +74,7 @@ describe('MemoryPanel', () => {
     installFetch({
       'GET /api/character': () => json(card),
       'GET /api/memory': () => json(facts),
+      'GET /api/preferences': () => json({ preferences: [] }),
       'GET /api/memory/1/history': () =>
         json({
           events: [
@@ -100,6 +103,7 @@ describe('MemoryPanel editing', () => {
         fixed
           ? json({ total: 1, facts: [{ ...facts.facts[0], value: 'врач скорой' }] })
           : json({ facts: [facts.facts[0]], total: 1 }),
+      'GET /api/preferences': () => json({ preferences: [] }),
       'PUT /api/memory/1': (call) => {
         fixed = true;
         return json({ ...facts.facts[0], value: JSON.parse(call.body ?? '{}').value });
@@ -119,5 +123,43 @@ describe('MemoryPanel editing', () => {
     expect(calls.filter((call) => call.method === 'PUT').map((call) => JSON.parse(call.body ?? '{}').value)).toEqual([
       'врач скорой',
     ]);
+  });
+
+  it('показывает предпочтения к манере отдельно и забывает все', async () => {
+    let forgotten = false;
+    const calls = installFetch({
+      'GET /api/character': () => json(card),
+      'GET /api/memory': () => json({ total: 1, facts: [facts.facts[0]] }),
+      'GET /api/preferences': () =>
+        forgotten
+          ? json({ preferences: [] })
+          : json({
+              preferences: [
+                {
+                  id: 7,
+                  subject_kind: 'user',
+                  property: 'manner:краткость',
+                  value: 'просил говорить короче',
+                  importance: 4,
+                  created_at: '2026-05-04T12:00:00Z',
+                  deletable: true,
+                },
+              ],
+            }),
+      'DELETE /api/preferences': () => {
+        forgotten = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    render(<MemoryPanel />);
+
+    expect(await screen.findByText('Как с тобой говорить')).toBeInTheDocument();
+    expect(screen.getByText('просил говорить короче')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Забыть все' }));
+
+    await waitFor(() => expect(screen.queryByText('просил говорить короче')).not.toBeInTheDocument());
+    expect(calls.some((call) => call.method === 'DELETE' && call.path === '/api/preferences')).toBe(true);
   });
 });

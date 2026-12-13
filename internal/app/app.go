@@ -65,6 +65,8 @@ type App struct {
 	MemoryAdmin  *memory.Service
 	// Lore держит индекс мира в свежести после правок канона.
 	Lore *memory.LoreRefresher
+	// Life двигает время в приёмке: события, настроение и публикации идут тем же путём.
+	Life *life.Engine
 }
 
 func New(deps Deps) (*App, error) {
@@ -169,6 +171,8 @@ func New(deps Deps) (*App, error) {
 		Limit:      deps.Config.Character.PromptBytes,
 		Facts:      storage,
 		FactsLimit: deps.Config.Memory.MaxFacts,
+		Reactions:  storage,
+		City:       storage,
 	}
 	moodService := &mood.Service{Store: storage, CharacterID: deps.Config.Character.ID, Settings: moodSettings}
 	busySet := busy.New()
@@ -220,6 +224,7 @@ func New(deps Deps) (*App, error) {
 		News:        newsCollector,
 		Compaction:  compactionWorker,
 		Memory:      memoryWorker,
+		Reactions:   storage,
 		CharacterID: deps.Config.Character.ID,
 		BufferSize:  chat.BufferSize,
 		Retention:   chat.Retention,
@@ -230,6 +235,7 @@ func New(deps Deps) (*App, error) {
 		Character: composer, Mood: moodService, News: newsCollector,
 		Compaction: compactor, CompactionWorker: compactionWorker,
 		Memory: memorySearcher, MemoryWorker: memoryWorker, MemoryAdmin: memoryAdmin, Lore: loreRefresher,
+		Life: lifeEngine,
 	}, nil
 }
 

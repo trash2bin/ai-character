@@ -33,6 +33,10 @@ func (id Identity) with(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userID, present, err := id.Signer.Read(r)
 		if err != nil {
+			// подпись не сходится: cookie гасится, чтобы повторный запрос получил новую
+			// идентичность, а не упирался в тот же 401 навсегда
+			id.Signer.Clear(w)
+			w.Header().Set("X-Identity-Reset", "1")
 			WriteError(w, r, id.Log, Unauthorized(err))
 			return
 		}

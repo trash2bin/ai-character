@@ -41,3 +41,10 @@ from mood_changes
 where character_id = $1
 order by created_at desc, id desc
 limit $2;
+
+-- name: LastMoodReason :one
+select reason
+from mood_changes
+where character_id = $1 and source <> 'time'
+order by created_at desc, id desc
+limit 1;

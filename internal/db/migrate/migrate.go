@@ -44,6 +44,16 @@ func Down(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	})
 }
 
+// откатывает до указанной версии: точечный откат не трогает соседние миграции
+func DownTo(ctx context.Context, pool *pgxpool.Pool, version int64) (int64, error) {
+	return apply(pool, func(p *goose.Provider) (int64, error) {
+		if _, err := p.DownTo(ctx, version); err != nil {
+			return 0, err
+		}
+		return p.GetDBVersion(ctx)
+	})
+}
+
 func Version(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	return apply(pool, func(p *goose.Provider) (int64, error) { return p.GetDBVersion(ctx) })
 }

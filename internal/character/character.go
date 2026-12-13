@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 )
 
 var (
@@ -43,22 +42,11 @@ type Mood struct {
 	Tension float64 `json:"tension"`
 }
 
-// пределы параметра общения: адаптация двигает значение внутри них.
-type Limit struct {
-	Default float64 `json:"default"`
-	Min     float64 `json:"min"`
-	Max     float64 `json:"max"`
-}
-
-// черты характера, из которых читают настроение и адаптация.
+// черты характера: базовая линия настроения и метка, которой его называют словами.
 type Temperament struct {
-	Baseline Mood             `json:"mood_baseline"`
-	Label    string           `json:"label"`
-	Limits   map[string]Limit `json:"adaptation_defaults"`
+	Baseline Mood   `json:"mood_baseline"`
+	Label    string `json:"label"`
 }
-
-// параметры общения, которые двигает адаптация.
-var LimitNames = []string{"briefness", "warmth", "humor", "initiative"}
 
 type Profile struct {
 	ID           string      `json:"id"`
@@ -142,15 +130,6 @@ func (t Temperament) Validate() error {
 			return fmt.Errorf("%w: mood baseline %s must be between 0 and 1", ErrInvalid, axis.name)
 		}
 	}
-	for _, name := range LimitNames {
-		limit, ok := t.Limits[name]
-		if !ok {
-			return fmt.Errorf("%w: limit %s is required", ErrInvalid, name)
-		}
-		if limit.Min < 0 || limit.Min > limit.Default || limit.Default > limit.Max || limit.Max > 1 {
-			return fmt.Errorf("%w: limit %s must satisfy 0 <= min <= default <= max <= 1", ErrInvalid, name)
-		}
-	}
 	return nil
 }
 
@@ -193,20 +172,4 @@ func (s Snapshot) Validate() error {
 		seen[rule.Slug] = true
 	}
 	return nil
-}
-
-// ищет тему по формам слова, а не по догадке модели: словарь живёт в каноне.
-func MatchTopic(topics []Topic, text string) (Topic, bool) {
-	words := make(map[string]bool)
-	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
-		words[word] = true
-	}
-	for _, topic := range topics {
-		for _, synonym := range topic.Synonyms {
-			if words[strings.ToLower(synonym)] {
-				return topic, true
-			}
-		}
-	}
-	return Topic{}, false
 }

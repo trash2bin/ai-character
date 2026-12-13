@@ -222,6 +222,15 @@ func (s *Store) MoodLine(ctx context.Context, characterID string) (character.Moo
 		return character.MoodLine{}, err
 	}
 	line := character.MoodLine{Label: mood.Label(state.Axes)}
+	// затухание пишет свою запись, но причиной для модели остаётся то, что сдвинуло настроение
+	reason, err := s.q.LastMoodReason(ctx, characterID)
+	if err == nil {
+		line.Reason = reason
+		return line, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return character.MoodLine{}, fmt.Errorf("last mood reason: %w", err)
+	}
 	journal, err := s.MoodJournal(ctx, characterID, 1)
 	if err != nil {
 		return character.MoodLine{}, err

@@ -491,3 +491,63 @@ func TestFriendFactReachesTheContextWithTheName(t *testing.T) {
 		t.Fatalf("about = %v, total = %d", prompt.About, prompt.Total)
 	}
 }
+
+// факт об архивном друге выпадает из контекста: канон его больше не знает
+func TestArchivedFriendFactLeavesTheContext(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	seedConversation(t, store, "c1", 1)
+	snapshot := loadSeed(t)
+	if _, _, err := store.SaveCharacter(ctx, snapshot); err != nil {
+		t.Fatalf("seed character: %v", err)
+	}
+	store.SetCharacter(snapshot.Profile.ID)
+	writer := &memory.Writer{Store: store, CharacterID: snapshot.Profile.ID}
+	if _, err := writer.Write(ctx, "u1", "c1", memory.WriteInput{
+		Subject: memory.SubjectFriend, SubjectRef: "marina", Property: "работа", Value: "врач в поликлинике", Importance: 3,
+	}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := store.ArchiveFriend(ctx, snapshot.Profile.ID, "marina"); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	prompt, err := store.FactsForPrompt(ctx, "c1", 10)
+	if err != nil {
+		t.Fatalf("facts: %v", err)
+	}
+	if len(prompt.Kin) != 0 {
+		t.Fatalf("archived friend is still in the context: %v", prompt.Kin)
+	}
+}
+
+// предпочтений в контексте не больше десяти: блок маленький, остальное остаётся в панели
+func TestPreferencesInThePromptAreCapped(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	seedConversation(t, store, "c1", 1)
+	if _, err := store.pool.Exec(ctx,
+		"insert into messages (conversation_id, seq, role, parts) values ('c1', 2, 'user', $1)",
+		`[{"kind":"text","text":"говори короче"}]`); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	for index := 1; index <= 12; index++ {
+		if _, err := store.WriteFact(ctx, memory.Fact{
+			UserID: "u1", Subject: memory.SubjectUser,
+			Property: "manner:" + strconv.Itoa(index), Value: "просьба " + strconv.Itoa(index),
+			Importance: 3, Source: memory.Source{ConversationID: "c1", Seq: 2},
+		}, 0); err != nil {
+			t.Fatalf("fact %d: %v", index, err)
+		}
+	}
+	facts, err := store.FactsForPrompt(ctx, "c1", 50)
+	if err != nil {
+		t.Fatalf("facts for prompt: %v", err)
+	}
+	if len(facts.Manner) != 10 {
+		t.Fatalf("preferences = %d, want the ten-line cap", len(facts.Manner))
+	}
+	// предпочтения не считаются фактами о человеке
+	if facts.Total != 0 || len(facts.About) != 0 {
+		t.Fatalf("total = %d, about = %v, want preferences kept apart", facts.Total, facts.About)
+	}
+}

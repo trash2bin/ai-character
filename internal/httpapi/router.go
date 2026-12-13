@@ -36,6 +36,8 @@ type Deps struct {
 	Compaction Compaction
 	// Memory необязателен: без него нет панели памяти.
 	Memory Memory
+	// Reactions необязателен: без него под репликой нет пилюли.
+	Reactions Reactions
 	// Admin включает инструменты приёмки: без флага их маршрутов нет вовсе.
 	Admin bool
 	// Static отдаёт собранный клиент; nil оставляет корень необслуженным.
@@ -80,7 +82,10 @@ func Routes(d Deps) http.Handler {
 		api.mux.Handle("GET /api/memory/{id}/history", d.memoryFactHistory())
 		api.mux.Handle("PUT /api/memory/{id}", d.fixMemoryFact())
 		api.mux.Handle("DELETE /api/memory/{id}", d.deleteMemoryFact())
+		api.mux.Handle("GET /api/preferences", d.preferences())
+		api.mux.Handle("DELETE /api/preferences", d.forgetPreferences())
 	}
+	d.reactionRoutes(api.mux)
 	if d.Admin {
 		d.adminRoutes(api.mux)
 	}

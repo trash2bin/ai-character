@@ -11,7 +11,7 @@
 
 ## База
 
-- Схема и миграции отложены до релиза: `.sql` нет, на старте API миграции не катятся. Прокладка готова: `cmd/migrate`, goose с `embed.FS`, `sqlc.yaml`, пустые `internal/db/migrate/migrations` и `internal/db/queries`.
+- Схема живёт миграциями goose в `internal/db/migrate/migrations` (сейчас `00001`–`00013`), запросы — в `internal/db/queries` с аннотациями sqlc, сгенерированный код — в `internal/db/sqlcdb`. На старте API миграции не катятся: накат отдельной командой `make migrate-up`, генерация — `make generate`. Откат схемы до нуля проверяется тестом `internal/db/migrate/rollback_test.go`.
 
 ## Code Style
 

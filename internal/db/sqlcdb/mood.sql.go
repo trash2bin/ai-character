@@ -58,6 +58,21 @@ func (q *Queries) InsertMoodChange(ctx context.Context, arg InsertMoodChangePara
 	return id, err
 }
 
+const lastMoodReason = `-- name: LastMoodReason :one
+select reason
+from mood_changes
+where character_id = $1 and source <> 'time'
+order by created_at desc, id desc
+limit 1
+`
+
+func (q *Queries) LastMoodReason(ctx context.Context, characterID string) (string, error) {
+	row := q.db.QueryRow(ctx, lastMoodReason, characterID)
+	var reason string
+	err := row.Scan(&reason)
+	return reason, err
+}
+
 const listMoodChanges = `-- name: ListMoodChanges :many
 select id, character_id, source, reason, source_ref,
        delta_valence, delta_energy, delta_tension,

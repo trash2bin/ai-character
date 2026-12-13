@@ -28,6 +28,35 @@ func (s *Service) ListFacts(ctx context.Context, userID string) ([]Fact, error) 
 	return s.Store.ListFacts(ctx, userID)
 }
 
+// Preferences отдаёт предпочтения к манере: они живут теми же фактами, но отдельной группой.
+func (s *Service) Preferences(ctx context.Context, userID string) ([]Fact, error) {
+	facts, err := s.Store.ListFacts(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	preferences := make([]Fact, 0, len(facts))
+	for _, fact := range facts {
+		if IsManner(fact.Property) {
+			preferences = append(preferences, fact)
+		}
+	}
+	return preferences, nil
+}
+
+// ForgetPreferences удаляет предпочтения по одному: история и индекс гаснут вместе с фактом.
+func (s *Service) ForgetPreferences(ctx context.Context, userID string) (int, error) {
+	preferences, err := s.Preferences(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	for _, preference := range preferences {
+		if err := s.Store.DeleteFact(ctx, userID, preference.ID); err != nil {
+			return 0, err
+		}
+	}
+	return len(preferences), nil
+}
+
 func (s *Service) CountActiveFacts(ctx context.Context, userID string) (int, error) {
 	return s.Store.CountActiveFacts(ctx, userID)
 }

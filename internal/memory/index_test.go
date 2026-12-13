@@ -57,11 +57,17 @@ func TestEpisodesSkipToolMessages(t *testing.T) {
 }
 
 type fakeIndexStore struct {
+	// owner это владелец диалога: сводка индексируется в его скоупе
+	owner     string
 	records   map[string]Record
 	existing  map[string]string
 	refs      []string
 	upserts   int
 	deactives int
+}
+
+func (f *fakeIndexStore) ConversationOwner(context.Context, string) (string, error) {
+	return f.owner, nil
 }
 
 func newFakeIndexStore() *fakeIndexStore {
@@ -226,5 +232,22 @@ func TestReindexLoreEmbedsOnlyTheChangedEvent(t *testing.T) {
 	}
 	if store.records["event:remont"].Text != "Кресла вернули в квартиру" {
 		t.Fatalf("event record = %+v", store.records["event:remont"])
+	}
+}
+
+// сводка принадлежит человеку: личный поиск находит её по владельцу диалога
+func TestSummaryIsIndexedForTheOwnerOfTheConversation(t *testing.T) {
+	store := newFakeIndexStore()
+	store.owner = "u1"
+	indexer := &Indexer{Store: store, Embedder: &FakeEmbedder{Name: "m", Width: 8}}
+	if err := indexer.IndexSummary(context.Background(), "c1", 7, "жили были"); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	record, ok := store.records["c1:7"]
+	if !ok {
+		t.Fatalf("record is missing: %v", store.records)
+	}
+	if record.UserID != "u1" {
+		t.Fatalf("summary owner = %q, want u1", record.UserID)
 	}
 }

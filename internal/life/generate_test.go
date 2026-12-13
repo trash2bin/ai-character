@@ -257,7 +257,10 @@ func TestGeneratorGivesUpAfterTheTimeout(t *testing.T) {
 
 // канон уходит в промпт слагами и названиями: другого словаря у модели нет
 func TestGenerationPromptCarriesTheCanon(t *testing.T) {
-	prompt := generationPrompt(testCanon(), testNow, time.UTC)
+	prompt, err := generationPrompt(testCanon(), testNow, time.UTC)
+	if err != nil {
+		t.Fatalf("generation prompt: %v", err)
+	}
 	for _, part := range []string{"Ты — Нина Ковалёва, помощник киномеханика.", "avrora — Кинотеатр «Аврора»", "marina — Марина", "remont-kresla — Вывезли кресла.", "4 марта, 12:30"} {
 		if !strings.Contains(prompt, part) {
 			t.Fatalf("prompt is missing %q:\n%s", part, prompt)

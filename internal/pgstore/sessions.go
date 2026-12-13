@@ -134,6 +134,15 @@ func (s *Store) LoadHistoryPage(ctx context.Context, conversationID, cursor stri
 	return messages, next, nil
 }
 
+// SessionOwner отдаёт владельца сессии: по нему проверяется доступ к потоку событий.
+func (s *Store) SessionOwner(ctx context.Context, sessionID string) (string, error) {
+	state, err := s.LoadState(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return state.UserID, nil
+}
+
 func (s *Store) LoadState(ctx context.Context, sessionID string) (core.SessionState, error) {
 	raw, err := s.q.LoadState(ctx, sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {

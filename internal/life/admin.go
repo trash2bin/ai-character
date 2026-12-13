@@ -27,6 +27,16 @@ type Catalog struct {
 
 type Admin struct {
 	Store AdminStore
+	// Engine проживает время: события, настроение и публикации идут тем же путём, что при паузе.
+	Engine *Engine
+}
+
+// Advance проживает часы в диалоге: этим проверяют «вернулся позже».
+func (a *Admin) Advance(ctx context.Context, conversationID string, hours int) (Result, error) {
+	if a.Engine == nil {
+		return Result{}, ErrInvalidAdvance
+	}
+	return a.Engine.Advance(ctx, conversationID, hours)
 }
 
 func (a *Admin) List(ctx context.Context) (Catalog, error) {

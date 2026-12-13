@@ -44,12 +44,12 @@ func TestQueuedRepliesKeepTheirOrder(t *testing.T) {
 	}
 
 	// разбор отдаёт последнюю реплику и оставляет её в очереди до старта хода
-	claimed, ok, err := store.ClaimReplies(ctx, conversationID)
+	claimed, err := store.ClaimReplies(ctx, conversationID)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	if !ok || claimed.Text != "третья" {
-		t.Fatalf("claimed = %+v ok = %v, want the last reply", claimed, ok)
+	if len(claimed) != 3 || claimed[2].Text != "третья" {
+		t.Fatalf("claimed = %+v, want all replies with the last one to answer", claimed)
 	}
 	left, err := store.PendingReplies(ctx, conversationID)
 	if err != nil {
@@ -59,14 +59,14 @@ func TestQueuedRepliesKeepTheirOrder(t *testing.T) {
 		t.Fatalf("pending = %v, want only the last reply", left)
 	}
 	// второй разбор ничего не теряет: реплика всё ещё ждёт своего хода
-	again, ok, err := store.ClaimReplies(ctx, conversationID)
+	again, err := store.ClaimReplies(ctx, conversationID)
 	if err != nil {
 		t.Fatalf("claim again: %v", err)
 	}
-	if !ok || again.Text != "третья" {
-		t.Fatalf("claimed twice = %+v ok = %v", again, ok)
+	if len(again) != 1 || again[0].Text != "третья" {
+		t.Fatalf("claimed twice = %+v", again)
 	}
-	if err := store.DropReply(ctx, conversationID, again.ID); err != nil {
+	if err := store.DropReply(ctx, conversationID, again[0].ID); err != nil {
 		t.Fatalf("drop: %v", err)
 	}
 	empty, err := store.PendingReplies(ctx, conversationID)
@@ -91,9 +91,9 @@ func TestQueuedRepliesReachTheLog(t *testing.T) {
 	if _, err := store.QueueReply(ctx, conversationID, "две"); err != nil {
 		t.Fatalf("queue: %v", err)
 	}
-	claimed, ok, err := store.ClaimReplies(ctx, conversationID)
-	if err != nil || !ok {
-		t.Fatalf("claim: %v ok = %v", err, ok)
+	claimed, err := store.ClaimReplies(ctx, conversationID)
+	if err != nil || len(claimed) == 0 {
+		t.Fatalf("claim: %v claimed = %+v", err, claimed)
 	}
 	// ранняя реплика уже в логе, последняя ещё ждёт: ход начнётся с неё
 	history, err := store.LoadHistory(ctx, conversationID)
@@ -103,7 +103,7 @@ func TestQueuedRepliesReachTheLog(t *testing.T) {
 	if len(history) != 1 || history[0].Parts[0].Text != "одна" {
 		t.Fatalf("history = %+v, want the earlier reply in the log", history)
 	}
-	if claimed.Text != "две" {
-		t.Fatalf("claimed = %+v, want the last reply", claimed)
+	if len(claimed) != 2 || claimed[0].Text != "одна" || claimed[1].Text != "две" {
+		t.Fatalf("claimed = %+v, want both replies", claimed)
 	}
 }

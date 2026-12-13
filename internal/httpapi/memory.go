@@ -1,4 +1,4 @@
-// Маршруты памяти: что персонаж помнит о человеке, история факта, правка и удаление.
+// Маршруты памяти: что персонаж помнит о человеке, история факта, правка, удаление и предпочтения к манере.
 package httpapi
 
 import (
@@ -20,6 +20,8 @@ type Memory interface {
 	ListFactHistory(ctx context.Context, userID string, factID int64) ([]memory.FactEvent, error)
 	FixFact(ctx context.Context, userID string, factID int64, value string, importance int) (memory.Fact, error)
 	DeleteFact(ctx context.Context, userID string, factID int64) error
+	Preferences(ctx context.Context, userID string) ([]memory.Fact, error)
+	ForgetPreferences(ctx context.Context, userID string) (int, error)
 }
 
 type memoryFixRequest struct {
@@ -181,4 +183,45 @@ func memoryError(err error) error {
 		return Forbidden("факты о персонаже и друзьях удаляет правка канона")
 	}
 	return err
+}
+
+type preferencesAnswer struct {
+	Preferences []memoryFactAnswer `json:"preferences"`
+}
+
+// предпочтения к манере отдаются отдельной группой: их можно забыть одним действием.
+func (d Deps) preferences() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		facts, err := d.Memory.Preferences(r.Context(), userID)
+		if err != nil {
+			WriteError(w, r, d.Log, memoryError(err))
+			return
+		}
+		answer := preferencesAnswer{Preferences: make([]memoryFactAnswer, 0, len(facts))}
+		for _, fact := range facts {
+			answer.Preferences = append(answer.Preferences, memoryFactOf(fact))
+		}
+		WriteJSON(w, http.StatusOK, answer)
+	}
+}
+
+// забывание предпочтений не трогает ни переписку, ни профиль, ни настроение.
+func (d Deps) forgetPreferences() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
+		if _, err := d.Memory.ForgetPreferences(r.Context(), userID); err != nil {
+			WriteError(w, r, d.Log, memoryError(err))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

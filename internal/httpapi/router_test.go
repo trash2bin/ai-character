@@ -73,6 +73,18 @@ func TestUnknownPathReturnsJSONNotFound(t *testing.T) {
 	}
 }
 
+// числового профиля манеры больше нет: ручки адаптации не отвечают ничем
+func TestAdaptationRoutesAreGone(t *testing.T) {
+	t.Parallel()
+	handler := Routes(testDeps(nil))
+	for _, path := range []string{"/api/adaptation", "/api/adaptation/history", "/api/adaptation/reset"} {
+		rec := do(t, handler, http.MethodGet, path, "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
 func TestWrongMethodReturnsJSONWithAllow(t *testing.T) {
 	t.Parallel()
 	rec := do(t, Routes(testDeps(nil)), http.MethodPost, "/healthz", "")

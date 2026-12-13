@@ -59,7 +59,11 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 		if inserted && seq > 0 {
 			written++
 		}
-		if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, noteText(occurrence), SourceRef(occurrence)); err != nil {
+		note, err := noteText(occurrence)
+		if err != nil {
+			return written, fmt.Errorf("note of %s: %w", occurrence.EventID, err)
+		}
+		if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, note, SourceRef(occurrence)); err != nil {
 			return written, fmt.Errorf("note %s: %w", occurrence.EventID, err)
 		}
 	}
@@ -80,7 +84,11 @@ func (p *Publisher) Publish(ctx context.Context, conversationID string, publishe
 		written++
 	}
 	// подробности остатка идут одной заметкой: строка в логе держит только первые фразы
-	if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, collapsedNote(collapsed), collapsedRef(collapsed)); err != nil {
+	note, err := collapsedNote(collapsed)
+	if err != nil {
+		return written, fmt.Errorf("collapsed note: %w", err)
+	}
+	if _, err := p.Store.SaveNote(ctx, conversationID, noteKind, note, collapsedRef(collapsed)); err != nil {
 		return written, fmt.Errorf("note of collapsed events: %w", err)
 	}
 	// схлопнутые события закрываются без своих сообщений: иначе следующий ход
@@ -108,17 +116,21 @@ func collapsedRef(collapsed []Occurrence) string {
 }
 
 // подробности события: в лог идёт текст, а место и люди остаются в скрытой заметке.
-func noteText(occurrence Occurrence) string {
+func noteText(occurrence Occurrence) (string, error) {
 	return detailNote(Detail{Text: occurrence.Text, Place: occurrence.PlaceSlug, Friends: occurrence.Friends})
 }
 
 // остаток получает одну заметку на все события, иначе неделя паузы забьёт блок заметок.
-func collapsedNote(collapsed []Occurrence) string {
+func collapsedNote(collapsed []Occurrence) (string, error) {
 	texts := make([]string, 0, len(collapsed))
 	for _, occurrence := range collapsed {
-		texts = append(texts, noteText(occurrence))
+		text, err := noteText(occurrence)
+		if err != nil {
+			return "", err
+		}
+		texts = append(texts, text)
 	}
-	return strings.Join(texts, "; ")
+	return strings.Join(texts, "; "), nil
 }
 
 // в строку идёт первая фраза каждого события: подробности живут в заметках, а не в логе.
@@ -170,6 +182,20 @@ func (e *Engine) BeforeTurn(ctx context.Context, conversationID string) {
 		e.log().Warn("life catch up failed", "conversation_id", conversationID, "error", err)
 		return
 	}
+	e.after(ctx, conversationID, result)
+}
+
+// Advance проживает hours часов: события, настроение и публикации идут тем же путём.
+func (e *Engine) Advance(ctx context.Context, conversationID string, hours int) (Result, error) {
+	result, err := e.CatchUp.Advance(ctx, conversationID, hours)
+	if err != nil {
+		return Result{}, err
+	}
+	e.after(ctx, conversationID, result)
+	return result, nil
+}
+
+func (e *Engine) after(ctx context.Context, conversationID string, result Result) {
 	// влияние применяется ко всем наступившим событиям, включая внутренние
 	if e.Mood != nil {
 		for _, occurrence := range result.Occurred {

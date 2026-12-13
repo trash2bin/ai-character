@@ -26,11 +26,6 @@ from character_friends
 where character_id = $1
 order by archived, warmth desc, slug;
 
--- name: ListActiveFriends :many
-select slug, name, age, kind, role, relation, warmth, met, archived
-from character_friends
-where character_id = $1 and not archived
-order by warmth desc, slug;
 
 -- name: UpsertFriend :exec
 insert into character_friends (character_id, slug, name, age, kind, role, relation, warmth, met)

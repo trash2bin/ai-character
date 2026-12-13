@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// ErrBadSignature подпись не совпала: значение изменено или подписано чужим ключом.
+// подпись не совпала: значение изменено или подписано чужим ключом.
 var ErrBadSignature = errors.New("cookie signature is invalid")
 
 const minKeyBytes = 32
@@ -77,6 +77,16 @@ func (s *Signer) Read(r *http.Request) (string, bool, error) {
 		return "", true, err
 	}
 	return userID, true, nil
+}
+
+// гасит cookie: с недействительной подписью клиент не должен застрять в 401.
+func (s *Signer) Clear(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:   s.name,
+		Value:  "",
+		Path:   "/",
+		MaxAge: -1,
+	})
 }
 
 func (s *Signer) Set(w http.ResponseWriter, userID string) {

@@ -26,6 +26,12 @@ export type Phase =
 
 export type Notice = { text: string; requestId: string };
 
+// реплика с номером из истории: только на неё ставится реакция
+export type SavedMessage = Message & { pending: false };
+// пузырь потока, остановленного ответа или ждущей реплики: номера в истории у него нет
+export type PendingMessage = Message & { pending: true };
+export type ShownMessage = SavedMessage | PendingMessage;
+
 const conversationKey = 'nina.conversation';
 const draftKey = 'nina.draft';
 const terminalKinds = new Set(['completed', 'failed', 'cancelled', 'superseded', 'expired']);
@@ -105,6 +111,10 @@ export function useConversation() {
 
   const streamRef = useRef<SessionStream | null>(null);
   const streamedRef = useRef('');
+  // поле ввода читается из ссылки: иначе каждый символ пересоздавал бы поток
+  const draftRef = useRef(draft);
+  // текст последней отправленной реплики: при сбое он возвращается в поле ввода
+  const lastSentRef = useRef('');
   const finishedRef = useRef(false);
   const reconnectRef = useRef(0);
   const frameRef = useRef(0);
@@ -113,9 +123,16 @@ export function useConversation() {
   const sessionRef = useRef('');
 
   const setDraft = useCallback((value: string) => {
+    draftRef.current = value;
     setDraftState(value);
     writeStore(draftKey, value);
   }, []);
+
+  // начатое человеком не затирается: текст возвращается только в пустое поле
+  const restoreDraft = useCallback(() => {
+    if (draftRef.current !== '' || lastSentRef.current === '') return;
+    setDraft(lastSentRef.current);
+  }, [setDraft]);
 
   // текст приходит кусками чаще, чем успевает перерисоваться кадр: пачкаем состояние раз в кадр
   const pushStreamed = useCallback((text: string) => {
@@ -166,9 +183,11 @@ export function useConversation() {
   // иначе ответ пропадает на кадр и возвращается уже отформатированным
   const settle = useCallback(async () => {
     const page = await refreshLatest().catch(() => null);
-    const answer = streamedRef.current;
-    const stored = page?.messages.some((item) => item.role === 'assistant' && item.text.trim() === answer.trim());
-    if (answer === '' || stored) {
+    const answer = streamedRef.current.trim();
+    // история авторитетнее потока: её ответ покрывает накопленное, иначе рядом остаётся обрезанный дубль
+    const lastAnswer = [...(page?.messages ?? [])].reverse().find((item) => item.role === 'assistant');
+    const covered = lastAnswer?.text.trim().endsWith(answer) ?? false;
+    if (answer === '' || covered) {
       streamedRef.current = '';
       setStreamed('');
     }
@@ -185,8 +204,11 @@ export function useConversation() {
       finishedRef.current = false;
       setSessionId(session);
       sessionRef.current = session;
-      setStreamed('');
-      streamedRef.current = '';
+      // буфер отдаёт только кадры после Last-Event-ID: при догоне накопленный текст остаётся
+      if (!after) {
+        setStreamed('');
+        streamedRef.current = '';
+      }
       setStatusText('');
       setPhase('waiting');
       const stream = new SessionStream(
@@ -196,6 +218,8 @@ export function useConversation() {
             const event = decodeEvent(frame);
             if (!event) return;
             if (event.kind === 'reset') {
+              // транспорт пересобирает ответ с начала: прежний текст ему больше не продолжение
+              pushStreamed('');
               void refreshLatest();
               setPhase('generating');
               return;
@@ -227,6 +251,7 @@ export function useConversation() {
               finishedRef.current = true;
               setNotice({ text: event.error ?? 'Нина не ответила', requestId: '' });
               setPhase('failed');
+              restoreDraft();
               void settle();
               return;
             }
@@ -250,6 +275,8 @@ export function useConversation() {
             finishedRef.current = true;
             setNotice({ text: error.message, requestId: '' });
             setPhase('offline');
+            // ответа так и не было: реплика возвращается в поле ввода
+            if (streamedRef.current === '') restoreDraft();
             // история авторитетнее потока: незавершённый пузырь не должен висеть вторым ответом
             void settle().catch(() => undefined);
           },
@@ -262,6 +289,7 @@ export function useConversation() {
             }
             setNotice({ text: error.message, requestId: '' });
             setPhase('offline');
+            if (streamedRef.current === '') restoreDraft();
           },
           onClose: () => {
             if (finishedRef.current) {
@@ -283,7 +311,7 @@ export function useConversation() {
       streamRef.current = stream;
       stream.start();
     },
-    [detach, pushStreamed, refreshLatest, settle],
+    [detach, pushStreamed, refreshLatest, restoreDraft, settle],
   );
 
   useEffect(() => {
@@ -354,6 +382,7 @@ export function useConversation() {
     async (text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+      lastSentRef.current = trimmed;
       reconnectRef.current = 0;
       setCancelledText('');
       setServiceLines([]);
@@ -374,11 +403,11 @@ export function useConversation() {
         const api = error instanceof ApiError ? error : null;
         setNotice({ text: api?.message ?? 'реплика не отправилась', requestId: api?.requestId ?? '' });
         setQueued((current) => current.slice(0, -1));
-        setDraft(trimmed);
+        restoreDraft();
         if (!streaming) setPhase('failed');
       }
     },
-    [attach, busy, conversationId, refreshLatest, setDraft, streaming],
+    [attach, busy, conversationId, refreshLatest, restoreDraft, setDraft, streaming],
   );
 
   // приёмка: старый диалог удаляется, новый начинается с первой реплики канона
@@ -423,24 +452,31 @@ export function useConversation() {
     }
   }, [conversationId, cursor, loadingOlder]);
 
+  // сохранённые реплики не меняются: пузыри истории не перерисовываются на каждый кусок текста
+  const saved = useMemo<SavedMessage[]>(
+    () => messages.map((message) => ({ ...message, pending: false })),
+    [messages],
+  );
+
   const visible = useMemo(() => {
     const last = messages[messages.length - 1];
     const nextSeq = (last?.seq ?? 0) + 1;
+    // номера ниже синтетические: они держат порядок и ключ, в API такой номер не уходит
     const replySeq = nextSeq + 0.5;
-    const shown: Message[] = [...messages];
+    const shown: ShownMessage[] = [...saved];
     const answerShown = streamed && !(last?.role === 'assistant' && last.text === streamed);
     if (answerShown) {
       // история авторитетнее потока: уже сохранённый ответ не показывается вторым
-      shown.push({ seq: replySeq, role: 'assistant' as const, text: streamed });
+      shown.push({ seq: replySeq, role: 'assistant', text: streamed, pending: true });
     } else if (cancelledText && last?.text !== cancelledText) {
-      shown.push({ seq: replySeq, role: 'assistant' as const, text: cancelledText });
+      shown.push({ seq: replySeq, role: 'assistant', text: cancelledText, pending: true });
     }
     // ждущие ответа реплики стоят после ответа: сервер пишет их в лог после хода
     queued.forEach((text, index) => {
-      shown.push({ seq: nextSeq + index, role: 'user' as const, text });
+      shown.push({ seq: nextSeq + index, role: 'user', text, pending: true });
     });
     return shown;
-  }, [cancelledText, messages, queued, streamed]);
+  }, [cancelledText, messages, queued, saved, streamed]);
 
   return {
     conversationId,
@@ -460,5 +496,6 @@ export function useConversation() {
     cancel,
     reset,
     loadOlder,
+    refreshLatest,
   };
 }

@@ -1,0 +1,6 @@
+{{- if .Reactions}}
+Реакции человека на твои реплики:
+{{- range .Reactions}}
+- на реплику «{{.Reply}}» он отреагировал {{.Reaction.Emoji}}
+{{- end}}
+{{- end}}

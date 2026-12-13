@@ -291,3 +291,15 @@ func (s *Store) Vocabulary(ctx context.Context) (news.Vocabulary, error) {
 	}
 	return vocabulary, nil
 }
+
+// CityName отдаёт город персонажа из справочника: он идёт в контекст отдельным блоком.
+func (s *Store) CityName(ctx context.Context) (string, error) {
+	name, err := s.q.CityName(ctx)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("city name: %w", err)
+	}
+	return name, nil
+}

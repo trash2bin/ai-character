@@ -17,6 +17,7 @@ import (
 	"github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/ai-character/internal/busy"
+	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
 const (
@@ -66,11 +67,12 @@ type Store interface {
 	LoadHistory(ctx context.Context, conversationID string) ([]core.Message, error)
 	LoadHistoryPage(ctx context.Context, conversationID, cursor string, limit int) ([]StoredMessage, string, error)
 	LatestSession(ctx context.Context, conversationID string) (core.SessionState, error)
+	SessionOwner(ctx context.Context, sessionID string) (string, error)
 	SaveSessionProfile(ctx context.Context, sessionID, characterID string, version int) error
 	EnsureOpening(ctx context.Context, conversationID, text string) (StoredMessage, error)
 	QueueReply(ctx context.Context, conversationID, text string) (int64, error)
 	PendingReplies(ctx context.Context, conversationID string) ([]PendingReply, error)
-	ClaimReplies(ctx context.Context, conversationID string) (PendingReply, bool, error)
+	ClaimReplies(ctx context.Context, conversationID string) ([]PendingReply, error)
 	DropReply(ctx context.Context, conversationID string, id int64) error
 	PendingCount(ctx context.Context, conversationID string) (int, error)
 	QueuedConversations(ctx context.Context) ([]string, error)
@@ -84,6 +86,11 @@ type Life interface {
 // новости города: обновление по устареванию перед ходом.
 type NewsRefresher interface {
 	MaybeRefresh(ctx context.Context)
+}
+
+// отдаёт реакции человека на реплики диалога: чужие в его историю не попадают.
+type Reactions interface {
+	Reactions(ctx context.Context, conversationID, userID string) (map[int64]reaction.Reaction, error)
 }
 
 // память: после хода новые реплики попадают в индекс поиска.
@@ -110,6 +117,8 @@ type Message struct {
 	Text string `json:"text"`
 	// source отделяет события жизни от ответов персонажа
 	Source string `json:"source,omitempty"`
+	// reaction это поставленная реакция: после перезагрузки пилюля берётся отсюда
+	Reaction string `json:"reaction,omitempty"`
 }
 
 // реплика, ждущая ответа: номер задаёт порядок отправки.
@@ -151,11 +160,13 @@ type Service struct {
 	Log   *slog.Logger
 	Front string
 	// Prompts необязателен: без канона ход идёт без системного промпта.
-	Prompts     Prompts
-	Life        Life
-	News        NewsRefresher
-	Compaction  Compaction
-	Memory      Memory
+	Prompts    Prompts
+	Life       Life
+	News       NewsRefresher
+	Compaction Compaction
+	Memory     Memory
+	// Reactions необязателен: без него история реплик идёт без реакций.
+	Reactions   Reactions
 	CharacterID string
 	BufferSize  int
 	Retention   time.Duration
@@ -258,6 +269,27 @@ func (s *Service) start(ctx context.Context, userID, conversationID, text string
 	return Turn{ConversationID: session.ConversationID, SessionID: session.ID}, nil
 }
 
+// OwnsSession отвечает, чей это поток: события сессии не отдаются чужому.
+func (s *Service) OwnsSession(ctx context.Context, userID, sessionID string) error {
+	if rec, ok := s.record(sessionID); ok {
+		if rec.userID != userID {
+			return ErrNotFound
+		}
+		return nil
+	}
+	owner, err := s.Store.SessionOwner(ctx, sessionID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("session owner: %w", err)
+	}
+	if owner != userID {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // признак занятого диалога: идёт ход или вложенный прогон ядра.
 func (s *Service) busy(conversationID string) bool {
 	return s.active(conversationID) || (s.Busy != nil && s.Busy.Is(conversationID))
@@ -281,6 +313,15 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 	if err != nil {
 		return Page{}, fmt.Errorf("load history page: %w", err)
 	}
+	reactions := map[int64]reaction.Reaction(nil)
+	if s.Reactions != nil {
+		// без реакций история просто без пилюль: отказ не ломает страницу
+		if loaded, err := s.Reactions.Reactions(ctx, conversationID, userID); err == nil {
+			reactions = loaded
+		} else {
+			s.Log.Warn("reactions are not in the history", "conversation", conversationID, "error", err)
+		}
+	}
 	page := Page{ConversationID: conversationID, Messages: make([]Message, 0, len(messages)), NextCursor: next}
 	for _, stored := range messages {
 		// системный промпт и вызовы инструментов клиенту не показываются
@@ -292,10 +333,11 @@ func (s *Service) History(ctx context.Context, userID, conversationID, cursor st
 			continue
 		}
 		page.Messages = append(page.Messages, Message{
-			Seq:    stored.Seq,
-			Role:   string(stored.Message.Role),
-			Text:   text,
-			Source: stored.Source,
+			Seq:      stored.Seq,
+			Role:     string(stored.Message.Role),
+			Text:     text,
+			Source:   stored.Source,
+			Reaction: string(reactions[stored.Seq]),
 		})
 	}
 	// реплики, ждущие ответа, дописываются в конец свежей страницы: в лог они попадут со стартом хода

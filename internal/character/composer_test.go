@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
 type fakeCanon struct{}
@@ -34,6 +36,24 @@ func (f *fakeNotes) NoteLines(_ context.Context, _ string, limit int) ([]string,
 		return f.lines[len(f.lines)-limit:], nil
 	}
 	return f.lines, nil
+}
+
+type fakeFacts struct {
+	facts PromptFacts
+	err   error
+}
+
+func (f fakeFacts) FactsForPrompt(context.Context, string, int) (PromptFacts, error) {
+	return f.facts, f.err
+}
+
+type fakeReactions struct {
+	lines []reaction.OnReply
+	err   error
+}
+
+func (f fakeReactions) ReactionsForPrompt(context.Context, string, int) ([]reaction.OnReply, error) {
+	return f.lines, f.err
 }
 
 func composerWithNotes(notes *fakeNotes, limit int) *Composer {
@@ -102,5 +122,44 @@ func TestNormalizeRulesAvoidsSlugCollisions(t *testing.T) {
 	}
 	if rules[2].Enabled {
 		t.Fatal("the disabled flag was lost")
+	}
+}
+
+// предпочтение приходит из памяти и попадает в свой блок
+func TestPromptCarriesPreferencesFromMemory(t *testing.T) {
+	composer := &Composer{
+		Reader: fakeCanon{}, ID: "nina", Limit: -1,
+		Facts: fakeFacts{facts: PromptFacts{About: []string{"работа: киномеханик"}, Manner: []string{"просил говорить короче"}, Total: 1, Limit: 50}},
+	}
+	text, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if !strings.Contains(text, "Как с тобой говорить:") || !strings.Contains(text, "- просил говорить короче") {
+		t.Fatalf("preferences are not in the prompt: %s", text)
+	}
+}
+
+// реакция приходит в контекст событием: значок и текст реплики
+func TestPromptCarriesReactionsAsEvents(t *testing.T) {
+	composer := &Composer{
+		Reader: fakeCanon{}, ID: "nina", Limit: -1,
+		Reactions: fakeReactions{lines: []reaction.OnReply{{Seq: 4, Reaction: reaction.Confused, Reply: "Нина, ты как?"}}},
+	}
+	text, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if !strings.Contains(text, "на реплику «Нина, ты как?» он отреагировал 😕") {
+		t.Fatalf("reaction is not in the prompt: %s", text)
+	}
+	// без реакций блок не появляется и ответ не ломается
+	silent := &Composer{Reader: fakeCanon{}, ID: "nina", Limit: -1, Reactions: fakeReactions{err: errors.New("down")}}
+	plain, _, err := silent.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt without reactions: %v", err)
+	}
+	if strings.Contains(plain, "Реакции человека") {
+		t.Fatalf("reactions block is in the prompt although the reader failed: %s", plain)
 	}
 }

@@ -50,7 +50,7 @@ func TestSameLinkFromTwoSourcesCollapses(t *testing.T) {
 	}
 }
 
-func TestSelectPrefersPlaceThenTopicThenFreshness(t *testing.T) {
+func TestSelectWeighsPlaceOverTopicAndFreshnessOverBoth(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	vocabulary := Vocabulary{
 		Places: map[string][]string{"avrora": {"Аврора", "Невский проспект"}},

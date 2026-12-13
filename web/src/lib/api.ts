@@ -20,8 +20,8 @@ export class ApiError extends Error {
 
 export type Role = 'user' | 'assistant' | 'tool' | 'system';
 
-// source отличает событие жизни от ответа персонажа
-export type Message = { seq: number; role: Role; text: string; source?: string };
+// source отличает событие жизни от ответа персонажа, reaction приходит готовой из истории
+export type Message = { seq: number; role: Role; text: string; source?: string; reaction?: string | null };
 
 export type Page = { conversation_id: string; messages: Message[]; next_cursor?: string; queued?: string[] };
 
@@ -99,11 +99,20 @@ async function parse<T>(response: Response): Promise<T> {
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   await identityReady();
-  const response = await fetch(path, {
-    credentials: 'same-origin',
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-  });
+  const send = () =>
+    fetch(path, {
+      credentials: 'same-origin',
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...init?.headers },
+    });
+  let response = await send();
+  // сервер погасил непригодную cookie и просит повторить: второй заход получит новую
+  if (response.status === 401 && response.headers.get('X-Identity-Reset') === '1') {
+    identity = null;
+    bootstrap = null;
+    await identityReady();
+    response = await send();
+  }
   return parse<T>(response);
 }
 
@@ -263,6 +272,17 @@ export function saveLifeArc(slug: string, input: { title: string; summary: strin
   });
 }
 
+// итог прожитых часов: слоты времени, публикации и то, что схлопнулось в сводку
+export type LifeAdvance = { slots: number; published: number; collapsed: number; first_run: boolean };
+
+// сдвигает время жизни персонажа: этим проверяют «вернулся позже»
+export function advanceLife(conversationId: string, hours: number): Promise<LifeAdvance> {
+  return call<LifeAdvance>('/api/admin/life/advance', {
+    method: 'POST',
+    body: JSON.stringify({ conversation_id: conversationId, hours }),
+  });
+}
+
 // новость, побывавшая в контексте диалога: заголовок, источник и ссылка
 export type NewsItem = {
   title: string;
@@ -367,3 +387,25 @@ export function fixMemoryFact(factId: number, value: string, importance: number)
 export function deleteMemoryFact(factId: number): Promise<void> {
   return call<void>(`/api/memory/${factId}`, { method: 'DELETE' });
 }
+
+// предпочтения к манере: те же факты памяти, но отдельной группой и с забыванием всех
+export function loadPreferences(): Promise<{ preferences: MemoryFact[] }> {
+  return call<{ preferences: MemoryFact[] }>('/api/preferences');
+}
+
+export function forgetPreferences(): Promise<void> {
+  return call<void>('/api/preferences', { method: 'DELETE' });
+}
+
+// реакция на реплику: повторный клик по той же снимает её
+export function setReaction(conversationId: string, seq: number, reaction: string): Promise<void> {
+  return call<void>(`/api/conversations/${conversationId}/messages/${seq}/reaction`, {
+    method: 'PUT',
+    body: JSON.stringify({ reaction }),
+  });
+}
+
+export function clearReaction(conversationId: string, seq: number): Promise<void> {
+  return call<void>(`/api/conversations/${conversationId}/messages/${seq}/reaction`, { method: 'DELETE' });
+}
+

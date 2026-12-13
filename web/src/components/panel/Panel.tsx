@@ -28,12 +28,14 @@ export function Panel({
   conversationId,
   onClose,
   onResetConversation,
+  onRefreshConversation,
 }: {
   className?: string;
   admin: boolean;
   conversationId?: string;
   onClose?: () => void;
   onResetConversation?: () => Promise<void>;
+  onRefreshConversation?: () => Promise<unknown>;
 }) {
   return (
     <Tabs.Root defaultValue="character" className={cn('flex h-full flex-col', className)}>
@@ -43,7 +45,6 @@ export function Panel({
           <Tab value="mood">Настроение</Tab>
           <Tab value="memory">Память</Tab>
           <Tab value="news">Новости</Tab>
-          <Tab value="talk">Общение</Tab>
           {admin && <Tab value="admin">Админ панель</Tab>}
         </Tabs.List>
         {onClose && (
@@ -71,21 +72,16 @@ export function Panel({
       <Tabs.Content value="news" className="flex-1 overflow-y-auto p-4">
         <NewsPanel conversationId={conversationId ?? ''} />
       </Tabs.Content>
-      <Tabs.Content value="talk" className="flex-1 overflow-y-auto p-4">
-        <div className="rounded-[13px] border border-dashed border-line p-4 text-[13px] leading-relaxed text-muted">
-          Настройки общения появятся вместе с адаптацией: инициатива, краткость, юмор и просьба словами.
-        </div>
-      </Tabs.Content>
       {admin && (
         <Tabs.Content value="admin" className="flex-1 overflow-y-auto p-4">
         <div className="rounded-[13px] border border-dashed border-line p-4 text-[13px] leading-relaxed text-muted">
-          Прожить время, обновить новости, сбросить адаптацию и настроение. Кнопки появляются вместе с изменениями,
+          Прожить время, обновить новости, сбросить настроение. Кнопки появляются вместе с изменениями,
           которые их приносят, и работают только при включённом флаге на сервере.
         </div>
         <ResetConversation onReset={onResetConversation} />
         <GreetingEditor />
         <RulesEditor />
-        <LifeEditor />
+        <LifeEditor conversationId={conversationId} onRefreshConversation={onRefreshConversation} />
         <MoodEditor />
         <NewsEditor />
         <div className="mt-4 rounded-[13px] border border-line bg-surface-2 p-4">

@@ -41,28 +41,27 @@ func (s *Store) PendingReplies(ctx context.Context, conversationID string) ([]ch
 
 // разбирает очередь: все реплики кроме последней дописываются в лог, последняя остаётся
 // в очереди до старта своего хода, поэтому падение между шагами реплику не теряет.
-func (s *Store) ClaimReplies(ctx context.Context, conversationID string) (chat.PendingReply, bool, error) {
+func (s *Store) ClaimReplies(ctx context.Context, conversationID string) ([]chat.PendingReply, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return chat.PendingReply{}, false, fmt.Errorf("begin claim replies: %w", err)
+		return nil, fmt.Errorf("begin claim replies: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlcdb.New(tx)
 	// блокировка диалога держит выдачу номеров сообщений: реплики встают в лог по порядку
 	if _, err := q.LockConversation(ctx, conversationID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return chat.PendingReply{}, false, store.ErrNotFound
+			return nil, store.ErrNotFound
 		}
-		return chat.PendingReply{}, false, fmt.Errorf("lock conversation: %w", err)
+		return nil, fmt.Errorf("lock conversation: %w", err)
 	}
 	rows, err := q.LockPendingReplies(ctx, conversationID)
 	if err != nil {
-		return chat.PendingReply{}, false, fmt.Errorf("lock pending replies: %w", err)
+		return nil, fmt.Errorf("lock pending replies: %w", err)
 	}
 	if len(rows) == 0 {
-		return chat.PendingReply{}, false, nil
+		return nil, nil
 	}
-	last := rows[len(rows)-1]
 	earlier := rows[:len(rows)-1]
 	if len(earlier) > 0 {
 		ids := make([]int64, 0, len(earlier))
@@ -75,16 +74,20 @@ func (s *Store) ClaimReplies(ctx context.Context, conversationID string) (chat.P
 			})
 		}
 		if err := s.appendMessages(ctx, q, conversationID, messages); err != nil {
-			return chat.PendingReply{}, false, err
+			return nil, err
 		}
 		if err := q.DeleteReplies(ctx, sqlcdb.DeleteRepliesParams{ConversationID: conversationID, Column2: ids}); err != nil {
-			return chat.PendingReply{}, false, fmt.Errorf("delete claimed replies: %w", err)
+			return nil, fmt.Errorf("delete claimed replies: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return chat.PendingReply{}, false, fmt.Errorf("commit claim replies: %w", err)
+		return nil, fmt.Errorf("commit claim replies: %w", err)
 	}
-	return chat.PendingReply{ID: last.ID, Text: last.Text}, true, nil
+	claimed := make([]chat.PendingReply, 0, len(rows))
+	for _, row := range rows {
+		claimed = append(claimed, chat.PendingReply{ID: row.ID, Text: row.Text})
+	}
+	return claimed, nil
 }
 
 // убирает реплику после того, как её ход действительно начался.

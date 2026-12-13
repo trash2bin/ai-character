@@ -14,6 +14,47 @@ type LifeAdmin interface {
 	List(ctx context.Context) (life.Catalog, error)
 	SaveEvent(ctx context.Context, event life.Event) error
 	SaveArc(ctx context.Context, arc life.Arc) error
+	Advance(ctx context.Context, conversationID string, hours int) (life.Result, error)
+}
+
+// проживает часы в диалоге: без этого «вернулся позже» нечем проверить
+func (d Deps) advanceLife() http.HandlerFunc {
+	type request struct {
+		ConversationID string `json:"conversation_id"`
+		Hours          int    `json:"hours"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body request
+		if err := DecodeJSON(r, &body); err != nil {
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		if body.ConversationID == "" {
+			WriteError(w, r, d.Log, Validation("нужен conversation_id"))
+			return
+		}
+		// границы проверяются на входе: дальше считается только положительное и не больше недели
+		if body.Hours < 1 || body.Hours > life.MaxAdvanceHours {
+			WriteError(w, r, d.Log, Validation("часы: целое число от 1 до 168"))
+			return
+		}
+		result, err := d.Life.Advance(r.Context(), body.ConversationID, body.Hours)
+		if err != nil {
+			// отказ домена это ошибка ввода, отказ хранилища — внутренняя ошибка
+			if errors.Is(err, life.ErrInvalidAdvance) {
+				WriteError(w, r, d.Log, Validation("часы должны быть положительным числом"))
+				return
+			}
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{
+			"slots":     result.Slots,
+			"published": len(result.Published),
+			"collapsed": len(result.Collapsed),
+			"first_run": result.FirstRun,
+		})
+	}
 }
 
 func (d Deps) lifeCatalog() http.HandlerFunc {

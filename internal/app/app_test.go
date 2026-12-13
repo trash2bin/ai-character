@@ -368,15 +368,13 @@ func waitForTurn(t *testing.T, built *App, sessionID string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
+		// запись состояния появляется чуть позже старта сессии: ждём её, а не падаем
 		state, err := built.Store.LoadState(context.Background(), sessionID)
-		if err != nil {
-			t.Fatalf("load state: %v", err)
-		}
-		if state.Status != core.StatusRunning && state.Status != core.StatusWaiting {
+		if err == nil && state.Status != core.StatusRunning && state.Status != core.StatusWaiting {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("session %s did not finish", sessionID)
+			t.Fatalf("session %s did not finish: %v", sessionID, err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -621,7 +619,7 @@ func TestGenerationWithoutAToolCallLeavesNoNote(t *testing.T) {
 	generationRuns := 0
 	for _, request := range model.Requests {
 		for _, message := range request.Messages {
-			if message.Role == core.RoleSystem && strings.HasPrefix(message.Parts[0].Text, "Ты придумываешь") {
+			if message.Role == core.RoleSystem && strings.HasPrefix(message.Parts[0].Text, "You invent what happened") {
 				generationRuns++
 				break
 			}

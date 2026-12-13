@@ -15,6 +15,29 @@ export function openStream(): Response {
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
 
+type Scripted = { response: Response; push: (frame: string) => void; close: () => void };
+
+// поток, в который тест подкладывает кадры и обрывает его: так видно догон после обрыва
+export function scriptedStream(): Scripted {
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(inner) {
+      controller = inner;
+    },
+  });
+  return {
+    response: new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    push: (frame) => controller?.enqueue(encoder.encode(frame)),
+    close: () => controller?.close(),
+  };
+}
+
+// кадр SSE: номер нужен клиенту для догона, event отличает reset от обычного события
+export function eventFrame(id: string, payload: Record<string, unknown>, event = 'message'): string {
+  return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
 export function installFetch(routes: Routes): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {

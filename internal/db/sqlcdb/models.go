@@ -274,6 +274,15 @@ type Message struct {
 	SourceRef      pgtype.Text
 }
 
+type MessageReaction struct {
+	ID             int64
+	ConversationID string
+	Seq            int64
+	UserID         string
+	Reaction       string
+	CreatedAt      pgtype.Timestamptz
+}
+
 type MoodChange struct {
 	ID            int64
 	CharacterID   string

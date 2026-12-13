@@ -3,9 +3,16 @@ package life
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// Advance с нулём часов ничего не значит: это не пауза.
+var ErrInvalidAdvance = errors.New("advance needs a positive number of hours")
+
+// MaxAdvanceHours это потолок разового проживания: больше недели за раз не проживается.
+const MaxAdvanceHours = 168
 
 type Occurrence struct {
 	EventID   string
@@ -77,7 +84,20 @@ func (s *Service) Pending(ctx context.Context, conversationID string) ([]Occurre
 }
 
 func (s *Service) CatchUp(ctx context.Context, conversationID string) (Result, error) {
-	current := SlotOf(s.now(), s.location)
+	return s.catchUp(ctx, conversationID, s.now())
+}
+
+// Advance прогоняет слоты так, будто прошло hours часов: этим проверяют «вернулся позже».
+func (s *Service) Advance(ctx context.Context, conversationID string, hours int) (Result, error) {
+	// верхняя граница та же, что у догона: больше недели за раз не проживается
+	if hours <= 0 || hours > MaxAdvanceHours {
+		return Result{}, fmt.Errorf("%w: hours must be between 1 and %d", ErrInvalidAdvance, MaxAdvanceHours)
+	}
+	return s.catchUp(ctx, conversationID, s.now().Add(time.Duration(hours)*time.Hour))
+}
+
+func (s *Service) catchUp(ctx context.Context, conversationID string, now time.Time) (Result, error) {
+	current := SlotOf(now, s.location)
 	last, found, err := s.store.LastLifeSlot(ctx, conversationID)
 	if err != nil {
 		return Result{}, fmt.Errorf("last life slot: %w", err)

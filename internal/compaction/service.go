@@ -22,6 +22,7 @@ import (
 // SummaryIndexer кладёт сводку в архив поиска.
 type SummaryIndexer interface {
 	IndexSummary(ctx context.Context, conversationID string, summaryID int64, text string) error
+	DeactivateSummary(ctx context.Context, conversationID string) error
 }
 
 // данные, без которых сжатие не решает.
@@ -298,8 +299,28 @@ func (s *Service) Rollback(ctx context.Context, conversationID string) (Summary,
 	}); err != nil {
 		s.log().Warn("rollback is not recorded", "conversation", conversationID, "error", err)
 	}
+	s.reindexAfterRollback(ctx, conversationID, summary)
 	s.count("compaction_rolled_back", TriggerManual)
 	return summary, nil
+}
+
+// после отката в поиске должна остаться та сводка, что снова активна, а не откаченная
+func (s *Service) reindexAfterRollback(ctx context.Context, conversationID string, active Summary) {
+	if s.Indexer == nil {
+		return
+	}
+	if err := s.Indexer.DeactivateSummary(ctx, conversationID); err != nil {
+		if !errors.Is(err, memory.ErrSearchDisabled) {
+			s.log().Warn("rolled back summary stays in the index", "conversation", conversationID, "error", err)
+		}
+		return
+	}
+	if active.ID == 0 {
+		return
+	}
+	if err := s.Indexer.IndexSummary(ctx, conversationID, active.ID, summaryText(active)); err != nil && !errors.Is(err, memory.ErrSearchDisabled) {
+		s.log().Warn("active summary is not indexed after rollback", "conversation", conversationID, "error", err)
+	}
 }
 
 // Журнал сжатий от новых к старым.

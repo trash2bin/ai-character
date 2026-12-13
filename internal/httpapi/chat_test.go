@@ -29,9 +29,17 @@ type fakeChat struct {
 	history   []chat.Message
 	readErr   error
 	queued    bool
+	owner     string
 }
 
 func (f *fakeChat) Forget(string) {}
+
+func (f *fakeChat) OwnsSession(_ context.Context, userID, sessionID string) error {
+	if f.owner != "" && f.owner != userID {
+		return chat.ErrNotFound
+	}
+	return nil
+}
 
 func (f *fakeChat) Opening(_ context.Context, _ string, conversationID string) (chat.Message, error) {
 	if f.readErr != nil {
@@ -362,5 +370,18 @@ func TestConversationReadsHideForeignConversation(t *testing.T) {
 		if recorder.Code != http.StatusNotFound {
 			t.Fatalf("%s: status = %d", path, recorder.Code)
 		}
+	}
+}
+
+// поток сессии не отдаётся чужому: чужой session_id неотличим от несуществующего
+func TestSessionEventsRefuseAForeignSession(t *testing.T) {
+	fake := &fakeChat{owner: "user-1"}
+	handler := chatRoutes(t, fake)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/sessions/s1/events", nil)
+	request = request.WithContext(auth.WithUser(request.Context(), "user-2"))
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
 	}
 }

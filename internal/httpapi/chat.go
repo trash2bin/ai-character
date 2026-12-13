@@ -33,6 +33,7 @@ type Chat interface {
 	History(ctx context.Context, userID, conversationID, cursor string, limit int) (chat.Page, error)
 	State(ctx context.Context, userID, conversationID string) (chat.State, error)
 	Opening(ctx context.Context, userID, conversationID string) (chat.Message, error)
+	OwnsSession(ctx context.Context, userID, sessionID string) error
 	Forget(conversationID string)
 }
 
@@ -68,7 +69,16 @@ func (d Deps) sendMessage() http.HandlerFunc {
 
 func (d Deps) sessionEvents() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := auth.User(r.Context())
+		if !ok {
+			WriteError(w, r, d.Log, Unauthorized(nil))
+			return
+		}
 		sessionID := r.PathValue("id")
+		if err := d.Chat.OwnsSession(r.Context(), userID, sessionID); err != nil {
+			WriteError(w, r, d.Log, chatError(err))
+			return
+		}
 		after, err := parseLastEventID(r)
 		if err != nil {
 			WriteError(w, r, d.Log, chatError(err))

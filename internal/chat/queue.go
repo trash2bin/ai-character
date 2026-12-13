@@ -80,14 +80,16 @@ func (s *Service) flush(ctx context.Context, conversationID string) {
 	}
 	ctx, cancel := context.WithTimeout(background(ctx), flushTimeout)
 	defer cancel()
-	reply, ok, err := s.Store.ClaimReplies(ctx, conversationID)
+	replies, err := s.Store.ClaimReplies(ctx, conversationID)
 	if err != nil {
 		s.Log.Warn("pending replies are not read", "conversation_id", conversationID, "error", err)
 		return
 	}
-	if !ok {
+	if len(replies) == 0 {
 		return
 	}
+	// ранние реплики уже в логе, последняя становится ходом
+	reply := replies[len(replies)-1]
 	conversation, err := s.Store.LoadConversation(ctx, conversationID)
 	if err != nil {
 		s.Log.Warn("conversation of queued replies is not read", "conversation_id", conversationID, "error", err)

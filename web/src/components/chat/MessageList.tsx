@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { Message } from '../../lib/api';
 import { Bubble } from './Bubble';
 import { EmptyState } from './EmptyState';
 import { ServiceLine } from './ServiceLine';
 import { StatusLine } from './StatusLine';
 import { TypingBubble } from './TypingBubble';
-import type { Phase } from '../../hooks/useConversation';
+import type { Phase, ShownMessage } from '../../hooks/useConversation';
 
 type Props = {
-  messages: Message[];
+  messages: ShownMessage[];
+  conversationId?: string;
   phase: Phase;
   streaming: boolean;
   hasStreamedText: boolean;
@@ -22,6 +22,7 @@ type Props = {
 
 export function MessageList({
   messages,
+  conversationId,
   phase,
   streaming,
   hasStreamedText,
@@ -78,6 +79,7 @@ export function MessageList({
             <Bubble
               key={message.seq}
               message={message}
+              conversationId={conversationId}
               streaming={streaming && index === messages.length - 1 && message.role === 'assistant'}
               cancelled={cancelled && index === messages.length - 1 && message.role === 'assistant'}
             />

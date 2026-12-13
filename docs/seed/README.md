@@ -7,9 +7,9 @@
 | файл | capability | таблицы и поля |
 |---|---|---|
 | `city.yaml` | city-profile, citynews | город (`slug`, `name`, `country`, `timezone`, `language`), районы, места (`slug`, `district`, `kind`, `name`), источники (`slug`, `name`, `level`, `kind`, `language`, `url`, `active`) |
-| `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `greeting`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения и пределы общения, друзья (`slug`, `name`, `kind`, `role`, `relation`, `warmth`, `met`), правила поведения (`slug`, `text`, `enabled`) |
+| `character.yaml` | character-profile | профиль (`name`, `age`, `origin`, `job`, `biography`, `greeting`, `habits`, `interests`, `speech_quirks`), темперамент как базовая линия настроения и её метка, друзья (`slug`, `name`, `kind`, `role`, `relation`, `warmth`, `met`), правила поведения (`slug`, `text`, `enabled`) |
 | `life.yaml` | character-life | арки (`slug`, `title`, `summary`, `active`), события (`slug`, `arc`, `type`, `text`, `place`, `news_topic`, `friends`, `mood_impact`, `tell_user`, `chance_per_hour`, `min_gap_hours`, `active`) |
-| `topics.yaml` | adaptation | темы (`slug`, `label`, `synonyms`, `default_weight`) |
+| `topics.yaml` | character-profile | темы (`slug`, `label`, `synonyms`) |
 
 Связи идут по `slug`: события ссылаются на места из `city.yaml` и на друзей из `character.yaml`, поэтому порядок загрузки такой: город, персонаж, жизнь. Загрузка идемпотентна, `slug` после первой загрузки не меняется.
 
@@ -36,11 +36,11 @@
 
 - `greeting` — первая реплика, которой персонаж открывает пустой диалог. Она приходит из канона, модель её не сочиняет; правка в базе меняет приветствие без пересборки.
 - `kind` у друга — перечисление (`colleague`, `friend`, `neighbour`, `family`, `mentor`), а `relation` — текст для карточки. По `kind` события фильтруют друзей, по `relation` их читает человек.
-- `temperament.adaptation_defaults` вложены в `temperament`, а не лежат рядом: это черта характера, из неё адаптация читает пределы.
+- `temperament.mood_baseline` вложена в `temperament`, а не лежит рядом: это черта характера, из неё настроение читает базовую линию.
 - Строки списков, где есть двоеточие, берутся в кавычки: иначе YAML читает их как отображение.
 
 ## Открытые вопросы к спеке
 
 - Тип события и тип связи у друга не перечислены. Взяты `work`, `city`, `friends`, `home`, `news`, а `relation` остался свободным текстом.
-- Пределы адаптации спека требует брать из темперамента, но имена полей не заданы. Черновик лежит в `character.yaml` блоком `adaptation_defaults`.
+- Весов у тем нет: какие темы поднимать в разговоре, решает модель по переписке. Словарь тем остаётся каноном.
 - Уровень новости и язык источника в сиде есть, а `kind: api` не представлен: рабочий публичный API для города не нашёлся.

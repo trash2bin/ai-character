@@ -61,6 +61,10 @@ generate: ## сгенерировать sqlc из migrations и queries
 migrate-up: ## накатить миграции
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate up
 
+.PHONY: migrate-down-to
+migrate-down-to: ## откатить до версии V (make migrate-down-to V=12)
+	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate down-to $(V)
+
 .PHONY: migrate-down
 migrate-down: ## откатить миграции
 	DATABASE_URL='$(DB)' $(GO) run ./cmd/migrate down

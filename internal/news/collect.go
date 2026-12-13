@@ -277,7 +277,8 @@ func lineOf(item Selected) string {
 	if item.Summary != "" {
 		parts = append(parts, item.Summary)
 	}
-	return fmt.Sprintf("%s (%s, %s)", strings.Join(parts, ". "), source, linkOf(item.Item))
+	// дата рядом со ссылкой: иначе вчерашняя новость звучит как сегодняшняя
+	return fmt.Sprintf("%s (%s, %s, %s)", strings.Join(parts, ". "), source, item.PublishedAt.Format("02.01"), linkOf(item.Item))
 }
 
 // Status это состояние сбора для приёмки: когда собирали и что ответил каждый источник.

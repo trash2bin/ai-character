@@ -93,6 +93,13 @@ func (f *fakeStore) LatestSession(_ context.Context, _ string) (core.SessionStat
 	return f.latest, nil
 }
 
+func (f *fakeStore) SessionOwner(_ context.Context, sessionID string) (string, error) {
+	if f.latest.ID == sessionID {
+		return f.latest.UserID, nil
+	}
+	return "", store.ErrNotFound
+}
+
 func (f *fakeStore) SaveSessionProfile(_ context.Context, _ string, _ string, _ int) error {
 	return nil
 }
@@ -134,16 +141,20 @@ func (f *fakeStore) PendingReplies(_ context.Context, _ string) ([]PendingReply,
 }
 
 // как и настоящее хранилище: ранние реплики уходят в лог, последняя остаётся в очереди.
-func (f *fakeStore) ClaimReplies(_ context.Context, _ string) (PendingReply, bool, error) {
+func (f *fakeStore) ClaimReplies(_ context.Context, _ string) ([]PendingReply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.pending) == 0 {
-		return PendingReply{}, false, nil
+		return nil, nil
 	}
 	f.logged = append(f.logged, f.pending[:len(f.pending)-1]...)
+	claimed := make([]PendingReply, 0, len(f.pending))
+	for i, text := range f.pending {
+		claimed = append(claimed, PendingReply{ID: int64(i + 1), Text: text})
+	}
 	last := f.pending[len(f.pending)-1]
 	f.pending = []string{last}
-	return PendingReply{ID: int64(len(f.pending)), Text: last}, true, nil
+	return claimed, nil
 }
 
 func (f *fakeStore) DropReply(_ context.Context, _ string, _ int64) error {

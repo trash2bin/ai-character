@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +29,35 @@ type stubMemory struct {
 func (s *stubMemory) ListFacts(_ context.Context, userID string) ([]memory.Fact, error) {
 	s.users = append(s.users, userID)
 	return s.facts, s.err
+}
+
+func (s *stubMemory) Preferences(_ context.Context, userID string) ([]memory.Fact, error) {
+	s.users = append(s.users, userID)
+	if s.err != nil {
+		return nil, s.err
+	}
+	preferences := make([]memory.Fact, 0, len(s.facts))
+	for _, fact := range s.facts {
+		if memory.IsManner(fact.Property) {
+			preferences = append(preferences, fact)
+		}
+	}
+	return preferences, nil
+}
+
+func (s *stubMemory) ForgetPreferences(_ context.Context, userID string) (int, error) {
+	s.users = append(s.users, userID)
+	if s.err != nil {
+		return 0, s.err
+	}
+	forgotten := 0
+	for _, fact := range s.facts {
+		if memory.IsManner(fact.Property) {
+			s.deleted = append(s.deleted, fact.ID)
+			forgotten++
+		}
+	}
+	return forgotten, nil
 }
 
 func (s *stubMemory) CountActiveFacts(_ context.Context, userID string) (int, error) {
@@ -234,5 +264,48 @@ func TestFixForeignSubjectFactIsForbidden(t *testing.T) {
 	rec := doAsUserBody(t, Routes(memoryDeps(stub)), http.MethodPut, "/api/memory/9", `{"value":"x","importance":3}`)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+// предпочтения к манере это отдельная группа: их видно и можно забыть одним действием
+func TestPreferencesAreListedAndForgotten(t *testing.T) {
+	stub := &stubMemory{total: 1, facts: []memory.Fact{
+		{ID: 1, Subject: memory.SubjectUser, Property: "работа", Value: "фельдшер", Importance: 5},
+		{ID: 2, Subject: memory.SubjectUser, Property: "manner:краткость", Value: "просил говорить короче", Importance: 4},
+	}}
+	handler := Routes(memoryDeps(stub))
+
+	rec := doAsUser(t, handler, http.MethodGet, "/api/preferences")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		Preferences []struct {
+			ID    int64  `json:"id"`
+			Value string `json:"value"`
+		} `json:"preferences"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Preferences) != 1 || body.Preferences[0].Value != "просил говорить короче" {
+		t.Fatalf("preferences = %+v, want the manner fact only", body.Preferences)
+	}
+
+	rec = doAsUser(t, handler, http.MethodDelete, "/api/preferences")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if len(stub.deleted) != 1 || stub.deleted[0] != 2 {
+		t.Fatalf("deleted = %v, want the manner fact only", stub.deleted)
+	}
+}
+
+// отказ хранилища в забывании это внутренняя ошибка, а не пустой успех
+func TestForgettingPreferencesReportsFailure(t *testing.T) {
+	stub := &stubMemory{err: errors.New("database is down")}
+	rec := doAsUser(t, Routes(memoryDeps(stub)), http.MethodDelete, "/api/preferences")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500, body %s", rec.Code, rec.Body)
 	}
 }

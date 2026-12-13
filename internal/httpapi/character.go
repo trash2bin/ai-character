@@ -134,4 +134,5 @@ func (d Deps) resetConversation() http.HandlerFunc {
 // то, что транспорт просит у хранилища диалогов.
 type Conversations interface {
 	ResetConversation(ctx context.Context, userID, conversationID string) error
+	ConversationOwner(ctx context.Context, conversationID string) (string, error)
 }

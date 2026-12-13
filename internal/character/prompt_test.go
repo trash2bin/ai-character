@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
 func sampleProfile() Profile {
@@ -25,12 +27,6 @@ func sampleProfile() Profile {
 		Temperament: Temperament{
 			Baseline: Mood{Valence: 0.5, Energy: 0.4, Tension: 0.2},
 			Label:    "спокойная",
-			Limits: map[string]Limit{
-				"briefness":  {Default: 0.6, Min: 0.3, Max: 0.9},
-				"warmth":     {Default: 0.5, Min: 0.2, Max: 0.8},
-				"humor":      {Default: 0.4, Min: 0.1, Max: 0.6},
-				"initiative": {Default: 0.4, Min: 0.1, Max: 0.7},
-			},
 		},
 	}
 }
@@ -42,14 +38,16 @@ func fullContext() Context {
 			Slug: "marina", Name: "Марина Гусева", Kind: KindColleague,
 			Role: "старший киномеханик", Relation: "подруга", Warmth: 0.84, Met: "в аппаратной",
 		}},
-		Mood:       MoodLine{Label: "скорее устало", Reason: "разговор задел"},
-		City:       "Петербург, Петроградская сторона",
-		Facts:      []string{"работает по ночам"},
-		FactsTotal: 1,
-		Topics:     []Topic{{Slug: "cinema", Label: "Кино"}},
-		News:       []string{"на Невском открыли старый кинотеатр"},
-		Notes:      []string{"человек сегодня вернулся к разговору о работе"},
-		Rules:      []string{"не признавайся, что ты программа", "пиши коротко"},
+		Mood:        MoodLine{Label: "скорее устало", Reason: "разговор задел"},
+		Preferences: []string{"просил говорить короче"},
+		City:        "Петербург, Петроградская сторона",
+		Facts:       []string{"работает по ночам"},
+		FactsTotal:  1,
+		Topics:      []Topic{{Slug: "cinema", Label: "Кино"}},
+		Reactions:   []reaction.OnReply{{Seq: 4, Reaction: reaction.Confused, Reply: "Нина, ты как?"}},
+		News:        []string{"на Невском открыли старый кинотеатр"},
+		Notes:       []string{"человек сегодня вернулся к разговору о работе"},
+		Rules:       []string{"не признавайся, что ты программа", "пиши коротко"},
 	}
 }
 
@@ -59,7 +57,9 @@ var blockMarkers = []string{
 	"Сейчас ты",
 	"Где ты живёшь",
 	"Что ты знаешь о человеке",
+	"Как с тобой говорить",
 	"О чём тебе интересно",
+	"Реакции человека на твои реплики",
 	"Новости города",
 	"Заметки к разговору",
 	"Правила, которые ты держишь",
@@ -106,6 +106,65 @@ func TestBuildSkipsEmptyBlocks(t *testing.T) {
 		if strings.Contains(prompt, marker) {
 			t.Fatalf("empty block %q is in the prompt", marker)
 		}
+	}
+}
+
+// реакции это событие разговора: значок и текст реплики, без весов и шагов
+func TestReactionBlockNamesTheReply(t *testing.T) {
+	context := Context{
+		Profile:   Profile{Name: "Нина Ковалёва", Age: 33},
+		Reactions: []reaction.OnReply{{Seq: 4, Reaction: reaction.Confused, Reply: "Нина, ты как?"}},
+	}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(prompt, "- на реплику «Нина, ты как?» он отреагировал 😕") {
+		t.Fatalf("reaction is missing:\n%s", prompt)
+	}
+}
+
+// пустые предпочтения не оставляют заголовка: блок без данных ничего не сообщает
+func TestEmptyPreferencesLeaveNoBlock(t *testing.T) {
+	prompt, err := Build(Context{Profile: Profile{Name: "Нина Ковалёва", Age: 33}}, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if strings.Contains(prompt, "Как с тобой говорить") {
+		t.Fatalf("empty preferences block is in the prompt:\n%s", prompt)
+	}
+}
+
+// реакции усекаются раньше фактов: свежий жест дешевле того, что человек рассказал о себе
+func TestReactionsGoBeforeFacts(t *testing.T) {
+	profile := Profile{Name: "Нина Ковалёва", Age: 33}
+	withReactions := Context{
+		Profile:   profile,
+		Facts:     []string{"работа: киномеханик"},
+		Reactions: []reaction.OnReply{{Seq: 4, Reaction: reaction.Laugh, Reply: "ага"}},
+	}
+	without := Context{Profile: profile, Facts: []string{"работа: киномеханик"}}
+	full, err := Build(withReactions, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	base, err := Build(without, 0)
+	if err != nil {
+		t.Fatalf("build without reactions: %v", err)
+	}
+	// лимит равен размеру промпта без блока реакций: усечение обязано дойти до него
+	short, err := Build(withReactions, len(base))
+	if err != nil {
+		t.Fatalf("build with limit: %v", err)
+	}
+	if strings.Contains(short, "Реакции человека") {
+		t.Fatalf("reactions survived while the limit was exceeded:\n%s", short)
+	}
+	if !strings.Contains(short, "Что ты знаешь о человеке") {
+		t.Fatalf("facts were cut before reactions:\n%s", short)
+	}
+	if len(full) <= len(base) {
+		t.Fatalf("reaction block is missing from the full prompt:\n%s", full)
 	}
 }
 
@@ -410,5 +469,47 @@ func TestKinFactsGetTheirOwnSection(t *testing.T) {
 	}
 	if strings.Contains(plain, "о близких") {
 		t.Fatalf("empty kin section is in the prompt:\n%s", plain)
+	}
+}
+
+// предпочтения и темы приходят словами: чисел в промпте нет
+func TestPreferencesAndTopicsComeWithoutNumbers(t *testing.T) {
+	context := Context{
+		Profile:     Profile{Name: "Нина Ковалёва", Age: 33, Job: "киномеханик"},
+		Preferences: []string{"просил отвечать коротко, одной-двумя фразами"},
+		Topics:      []Topic{{Slug: "cinema", Label: "Кино"}},
+	}
+	prompt, err := Build(context, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(prompt, "Как с тобой говорить:") ||
+		!strings.Contains(prompt, "- просил отвечать коротко, одной-двумя фразами") {
+		t.Fatalf("preferences are missing:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "О чём тебе интересно говорить: Кино.") {
+		t.Fatalf("topics are missing:\n%s", prompt)
+	}
+	for _, digit := range []string{"0.", "1.", " 0", " 1"} {
+		if strings.Contains(prompt, digit) {
+			t.Fatalf("prompt carries a number %q:\n%s", digit, prompt)
+		}
+	}
+}
+
+// предпочтения усекаются позже города: просьба человека весомее справочника
+func TestPreferencesSurviveLongerThanCity(t *testing.T) {
+	context := Context{
+		Profile:     Profile{Name: "Нина Ковалёва", Age: 33},
+		Preferences: []string{"просил говорить короче"},
+		City:        strings.Repeat("город ", 200),
+		News:        []string{strings.Repeat("новость ", 100)},
+	}
+	short, err := Build(context, 400)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(short, "Как с тобой говорить") {
+		t.Fatalf("preferences were dropped first:\n%s", short)
 	}
 }

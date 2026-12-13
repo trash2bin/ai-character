@@ -96,7 +96,10 @@ func (q *Queries) ConversationMessages(ctx context.Context, conversationID strin
 }
 
 const countActiveFacts = `-- name: CountActiveFacts :one
-select count(*) from memory_facts where user_id = $1 and status = 'active'
+select count(*) from memory_facts
+where user_id = $1 and status = 'active'
+  -- предпочтения к манере считаются отдельно: у них свой блок контекста
+  and not (property = 'manner' or property like 'manner:%')
 `
 
 func (q *Queries) CountActiveFacts(ctx context.Context, userID string) (int64, error) {
@@ -109,6 +112,7 @@ func (q *Queries) CountActiveFacts(ctx context.Context, userID string) (int64, e
 const countActiveUserFacts = `-- name: CountActiveUserFacts :one
 select count(*) from memory_facts
 where user_id = $1 and status = 'active' and subject_kind = 'user'
+  and not (property = 'manner' or property like 'manner:%')
 `
 
 func (q *Queries) CountActiveUserFacts(ctx context.Context, userID string) (int64, error) {
@@ -413,6 +417,7 @@ select f.property, f.value, f.subject_kind, coalesce(cf.name, '')::text as frien
 from memory_facts f
 left join character_friends cf on cf.character_id = $1 and cf.slug = f.subject_ref
 where f.user_id = $2 and f.status = 'active' and f.subject_kind in ('character', 'friend')
+  and (f.subject_kind = 'character' or (cf.slug is not null and not cf.archived))
 order by f.importance desc, f.id
 `
 
@@ -453,10 +458,57 @@ func (q *Queries) ListActiveLoreFacts(ctx context.Context, arg ListActiveLoreFac
 	return items, nil
 }
 
+const listActiveMannerFacts = `-- name: ListActiveMannerFacts :many
+select id, subject_kind, subject_ref, property, value, importance, created_at
+from memory_facts
+where user_id = $1 and status = 'active' and subject_kind = 'user'
+  and (property = 'manner' or property like 'manner:%')
+order by importance desc, id
+`
+
+type ListActiveMannerFactsRow struct {
+	ID          int64
+	SubjectKind string
+	SubjectRef  pgtype.Text
+	Property    string
+	Value       string
+	Importance  int16
+	CreatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListActiveMannerFacts(ctx context.Context, userID string) ([]ListActiveMannerFactsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveMannerFacts, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveMannerFactsRow
+	for rows.Next() {
+		var i ListActiveMannerFactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectRef,
+			&i.Property,
+			&i.Value,
+			&i.Importance,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveUserFacts = `-- name: ListActiveUserFacts :many
 select id, subject_kind, subject_ref, property, value, importance, created_at
 from memory_facts
 where user_id = $1 and status = 'active' and subject_kind = 'user'
+  and not (property = 'manner' or property like 'manner:%')
 order by importance desc, id
 `
 

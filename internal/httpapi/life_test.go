@@ -4,17 +4,29 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/trash2bin/ai-character/internal/life"
 )
 
 type stubLife struct {
-	catalog life.Catalog
-	saved   []life.Event
-	arcs    []life.Arc
-	err     error
+	catalog    life.Catalog
+	saved      []life.Event
+	arcs       []life.Arc
+	err        error
+	advanced   []int
+	advanceErr error
+}
+
+func (s *stubLife) Advance(_ context.Context, conversationID string, hours int) (life.Result, error) {
+	if s.advanceErr != nil {
+		return life.Result{}, s.advanceErr
+	}
+	s.advanced = append(s.advanced, hours)
+	return life.Result{Slots: hours, Published: []life.Occurrence{{EventID: "e1"}}}, nil
 }
 
 func (s *stubLife) List(context.Context) (life.Catalog, error) {
@@ -121,5 +133,35 @@ func TestLifeAdminIsClosedWithoutTheFlag(t *testing.T) {
 	rec := do(t, Routes(deps), http.MethodGet, "/api/admin/life", "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+// отказ хранилища это не ошибка ввода: клиент получает внутреннюю ошибку, а не «диалог не найден»
+func TestAdvanceStoreFailureIsInternalError(t *testing.T) {
+	stub := &stubLife{advanceErr: errors.New("connection refused")}
+	recorder := do(t, Routes(adminLifeDeps(stub)), http.MethodPost, "/api/admin/life/advance", `{"conversation_id":"c1","hours":5}`)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500, body %s", recorder.Code, recorder.Body)
+	}
+	if payload := decodeError(t, recorder); payload.Code != CodeInternal {
+		t.Fatalf("code = %q, want %q", payload.Code, CodeInternal)
+	}
+	if strings.Contains(recorder.Body.String(), "диалог не найден") {
+		t.Fatalf("store failure is reported as a missing dialog: %s", recorder.Body)
+	}
+}
+
+// прожить больше недели за раз нельзя: это не пауза, а ошибка ввода
+func TestAdvanceRejectsHoursOutOfRange(t *testing.T) {
+	stub := &stubLife{}
+	handler := Routes(adminLifeDeps(stub))
+	for _, hours := range []string{`{"conversation_id":"c1","hours":0}`, `{"conversation_id":"c1","hours":400}`} {
+		recorder := do(t, handler, http.MethodPost, "/api/admin/life/advance", hours)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("hours %s: status = %d, want 400", hours, recorder.Code)
+		}
+	}
+	if len(stub.advanced) != 0 {
+		t.Fatalf("advance was called: %v", stub.advanced)
 	}
 }

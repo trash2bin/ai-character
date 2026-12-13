@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+
+	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
 //go:embed prompts/*.tmpl
@@ -15,8 +17,8 @@ const blockSeparator = "\n\n"
 
 // порядок блоков в промпте и порядок их усечения — контракт, а не настройка.
 var (
-	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "topics", "news", "notes", "rules"}
-	truncateOrder = []string{"news", "notes", "facts", "topics", "city", "mood"}
+	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "preferences", "topics", "reactions", "news", "notes", "rules"}
+	truncateOrder = []string{"news", "notes", "reactions", "facts", "topics", "city", "preferences", "mood"}
 	untouchable   = map[string]bool{"boundaries": true, "profile": true, "rules": true}
 )
 
@@ -26,7 +28,9 @@ type Context struct {
 	Friends []Friend
 	Mood    MoodLine
 	City    string
-	Facts   []string
+	// Preferences это просьбы о манере, записанные фактами памяти
+	Preferences []string
+	Facts       []string
 	// Kin это факты о персонаже и друзьях: они дополняют канон
 	Kin        []string
 	FactsTotal int
@@ -34,9 +38,11 @@ type Context struct {
 	FactsLimit int
 	Pressure   bool
 	Topics     []Topic
-	News       []string
-	Notes      []string
-	Rules      []string
+	// Reactions это реакции человека на реплики персонажа: модель решает сама, что они значат
+	Reactions []reaction.OnReply
+	News      []string
+	Notes     []string
+	Rules     []string
 }
 
 type profileBlock struct {
@@ -56,10 +62,6 @@ type factsBlock struct {
 	Pressure bool
 	Facts    []string
 	Kin      []string
-}
-
-type topicsBlock struct {
-	Labels []string
 }
 
 func (c Context) blocks() (map[string]string, error) {
@@ -90,7 +92,13 @@ func (c Context) blocks() (map[string]string, error) {
 		}
 	}
 	if len(labels) > 0 {
-		data["topics"] = topicsBlock{Labels: labels}
+		data["topics"] = map[string][]string{"Labels": labels}
+	}
+	if len(c.Preferences) > 0 {
+		data["preferences"] = map[string][]string{"Preferences": c.Preferences}
+	}
+	if len(c.Reactions) > 0 {
+		data["reactions"] = map[string][]reaction.OnReply{"Reactions": c.Reactions}
 	}
 	if len(c.News) > 0 {
 		data["news"] = map[string][]string{"News": c.News}

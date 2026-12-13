@@ -3,14 +3,28 @@ package life
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/trash2bin/ai-character/internal/jobs"
 )
+
+//go:embed prompts/*.tmpl
+var prompts embed.FS
+
+// инструкция модели лежит файлом на английском: контент приходит из канона.
+const generationSystemFile = "prompts/generation.tmpl"
+
+// контекст генерации это данные канона, а не инструкция: подписи остаются на языке персонажа.
+const generationContextFile = "prompts/context.tmpl"
+
+// скрытая заметка тоже текст для модели: её подписи лежат файлом.
+const detailNoteFile = "prompts/note.tmpl"
 
 // сколько прошлых событий видит модель: больше не нужно, а промпт растёт.
 const CanonEvents = 10
@@ -111,7 +125,13 @@ func (g *Generator) Maybe(ctx context.Context, conversationID string) (Generated
 		return Generated{}, false
 	}
 	ref := GeneratedRef(slot)
-	if err := g.close(ctx, conversationID, slot, GenerationGenerated, "", detailNote(detail), ref); err != nil {
+	note, err := detailNote(detail)
+	if err != nil {
+		g.log().Warn("life detail is not saved", "conversation_id", conversationID, "error", err)
+		_ = g.close(ctx, conversationID, slot, GenerationFailed, err.Error(), "", "")
+		return Generated{}, false
+	}
+	if err := g.close(ctx, conversationID, slot, GenerationGenerated, "", note, ref); err != nil {
 		g.log().Warn("life detail is not saved", "conversation_id", conversationID, "error", err)
 		return Generated{}, false
 	}
@@ -130,11 +150,19 @@ func (g *Generator) generate(ctx context.Context, conversationID string, now tim
 	}
 	runCtx, cancel := context.WithTimeout(ctx, g.timeout())
 	defer cancel()
+	system, err := generationSystem()
+	if err != nil {
+		return Detail{}, err
+	}
+	prompt, err := generationPrompt(canon, now, g.location())
+	if err != nil {
+		return Detail{}, err
+	}
 	answer, err := g.Runner.Run(runCtx, jobs.Spec{
 		Kind:           "life",
 		ConversationID: conversationID,
-		SystemPrompt:   generationSystem,
-		Prompt:         generationPrompt(canon, now, g.location()),
+		SystemPrompt:   system,
+		Prompt:         prompt,
 		Result:         result,
 	})
 	if err != nil {
@@ -217,43 +245,34 @@ func knownOf(canon Canon) Known {
 	return known
 }
 
-const generationSystem = `Ты придумываешь, что случилось с персонажем, пока с ним не разговаривали. Пиши от первого лица, коротко и бытово: одна-две фразы. Опирайся только на перечисленные места, людей и прошлые события. Ты не пишешь сообщение человеку: подробность уходит в заметки. Если ничего правдоподобного не было, верни none. Результат верни вызовом инструмента.`
-
-func generationPrompt(canon Canon, now time.Time, location *time.Location) string {
-	var text strings.Builder
-	if canon.Character != "" {
-		text.WriteString("Ты — " + canon.Character + ".\n")
+// generationSystem читает инструкцию из файла: правка текста не трогает код.
+func generationSystem() (string, error) {
+	text, err := prompts.ReadFile(generationSystemFile)
+	if err != nil {
+		return "", fmt.Errorf("read generation system prompt: %w", err)
 	}
-	if len(canon.Places) > 0 {
-		text.WriteString("Места (slug — название):\n")
-		for _, place := range canon.Places {
-			text.WriteString("- " + place.Slug + " — " + place.Name + "\n")
-		}
-	}
-	if len(canon.Friends) > 0 {
-		text.WriteString("Люди (slug — имя):\n")
-		for _, friend := range canon.Friends {
-			text.WriteString("- " + friend.Slug + " — " + friend.Name + "\n")
-		}
-	}
-	if len(canon.Events) > 0 {
-		text.WriteString("Прошлые события:\n")
-		for _, occurrence := range canon.Events {
-			text.WriteString("- " + occurrence.EventID + " — " + occurrence.Text + "\n")
-		}
-	}
-	text.WriteString("Сейчас " + humanTime(now.In(location)) + ".\n")
-	text.WriteString("Придумай одну подробность за последние несколько часов.")
-	return text.String()
+	return strings.TrimSpace(string(text)), nil
 }
 
-var months = [...]string{
-	"января", "февраля", "марта", "апреля", "мая", "июня",
-	"июля", "августа", "сентября", "октября", "ноября", "декабря",
-}
-
-func humanTime(at time.Time) string {
-	return fmt.Sprintf("%d %s, %02d:%02d", at.Day(), months[at.Month()-1], at.Hour(), at.Minute())
+// generationPrompt собирает данные канона в контекст: инструкция к ним не относится.
+func generationPrompt(canon Canon, now time.Time, location *time.Location) (string, error) {
+	text, err := prompts.ReadFile(generationContextFile)
+	if err != nil {
+		return "", fmt.Errorf("read generation context prompt: %w", err)
+	}
+	tmpl, err := template.New("context").Parse(string(text))
+	if err != nil {
+		return "", fmt.Errorf("parse generation context: %w", err)
+	}
+	view := struct {
+		Canon
+		When string
+	}{Canon: canon, When: humanTime(now.In(location))}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, view); err != nil {
+		return "", fmt.Errorf("render generation context: %w", err)
+	}
+	return strings.TrimSpace(out.String()), nil
 }
 
 // GeneratedRef это ссылка на слот генерации: повторная запись в тот же час отклоняется индексом заметок.
@@ -261,14 +280,19 @@ func GeneratedRef(slot time.Time) string {
 	return "life:generated@" + slot.UTC().Format(time.RFC3339)
 }
 
-// подробность в заметке: текст, место и люди слагами, потому что другого словаря у модели нет.
-func detailNote(detail Detail) string {
-	parts := []string{detail.Text}
-	if detail.Place != "" {
-		parts = append(parts, "место: "+detail.Place)
+// detailNote собирает скрытую заметку: текст, место и люди слагами, потому что другого словаря у модели нет.
+func detailNote(detail Detail) (string, error) {
+	text, err := prompts.ReadFile(detailNoteFile)
+	if err != nil {
+		return "", fmt.Errorf("read detail note: %w", err)
 	}
-	if len(detail.Friends) > 0 {
-		parts = append(parts, "рядом: "+strings.Join(detail.Friends, ", "))
+	tmpl, err := template.New("note").Funcs(template.FuncMap{"join": strings.Join}).Parse(string(text))
+	if err != nil {
+		return "", fmt.Errorf("parse detail note: %w", err)
 	}
-	return strings.Join(parts, "; ")
+	var out strings.Builder
+	if err := tmpl.Execute(&out, detail); err != nil {
+		return "", fmt.Errorf("render detail note: %w", err)
+	}
+	return strings.TrimSpace(out.String()), nil
 }

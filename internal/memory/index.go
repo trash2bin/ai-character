@@ -80,6 +80,7 @@ type IndexStore interface {
 	ListIndexRefs(ctx context.Context, kind Kind, model string) ([]string, error)
 	EpisodeRefs(ctx context.Context, conversationID, model string) ([]string, error)
 	DeactivateIndexByPrefix(ctx context.Context, kind Kind, prefix, keep string) error
+	ConversationOwner(ctx context.Context, conversationID string) (string, error)
 }
 
 // Indexer пишет в индекс новые эпизоды и обновляет лор.
@@ -133,11 +134,24 @@ func (i *Indexer) IndexSummary(ctx context.Context, conversationID string, summa
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	// сводка принадлежит человеку: с пустым владельцем личный поиск её никогда не найдёт
+	owner, err := i.Store.ConversationOwner(ctx, conversationID)
+	if err != nil {
+		return fmt.Errorf("summary owner: %w", err)
+	}
 	ref := conversationID + ":" + strconv.FormatInt(summaryID, 10)
-	if err := i.index(ctx, KindSummary, ref, "", text); err != nil {
+	if err := i.index(ctx, KindSummary, ref, owner, text); err != nil {
 		return err
 	}
 	return i.Store.DeactivateIndexByPrefix(ctx, KindSummary, conversationID+":", ref)
+}
+
+// DeactivateSummary гасит сводки диалога: откат сжатия не должен оставлять их в поиске.
+func (i *Indexer) DeactivateSummary(ctx context.Context, conversationID string) error {
+	if i.Embedder == nil || i.Embedder.ModelName() == "" {
+		return ErrSearchDisabled
+	}
+	return i.Store.DeactivateIndexByPrefix(ctx, KindSummary, conversationID+":", "")
 }
 
 // ReindexLore переиндексирует лор и гасит записи, у которых источника больше нет.

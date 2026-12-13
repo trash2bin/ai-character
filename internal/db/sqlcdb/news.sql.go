@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cityName = `-- name: CityName :one
+select name from city_places where kind = 'city' order by id limit 1
+`
+
+func (q *Queries) CityName(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, cityName)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const conversationOwner = `-- name: ConversationOwner :one
 select user_id from conversations where id = $1
 `

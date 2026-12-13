@@ -437,9 +437,17 @@ func TestAwaitWaitsForTheRunningCompaction(t *testing.T) {
 }
 
 type fakeIndexer struct {
-	mu        sync.Mutex
-	summaries []string
-	err       error
+	mu          sync.Mutex
+	summaries   []string
+	deactivated []string
+	err         error
+}
+
+func (f *fakeIndexer) DeactivateSummary(_ context.Context, conversationID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deactivated = append(f.deactivated, conversationID)
+	return f.err
 }
 
 func (f *fakeIndexer) IndexSummary(_ context.Context, conversationID string, summaryID int64, text string) error {
