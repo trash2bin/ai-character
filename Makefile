@@ -120,6 +120,14 @@ docker-down: ## остановить контейнеры
 	$(COMPOSE) down
 
 .PHONY: docker-migrate
+docker-seed: ## загрузить канон внутри образа, без Go на хосте
+	$(COMPOSE) run --rm --entrypoint /app/seed api -what all
+
+.PHONY: docker-reindex
+docker-reindex: ## переиндексировать лор внутри образа, без Go на хосте
+	$(COMPOSE) run --rm --entrypoint /app/reindex api
+
+.PHONY: docker-migrate
 docker-migrate: ## накатить миграции в базу из compose
 	$(COMPOSE) run --rm migrate up
 

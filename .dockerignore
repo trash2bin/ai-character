@@ -10,4 +10,6 @@ web/node_modules
 web/dist
 openspec
 docs
+# сид нужен внутри образа: канон грузится командой /app/seed
+!docs/seed
 *.md

@@ -8,6 +8,7 @@ import { installFetch, json } from '../../test/mockFetch';
 const state = {
   estimate: 3820,
   uncovered: 42,
+  uncovered_tokens: 900,
   has_summary: true,
   covers_until_seq: 27,
   tail_messages: 4,
@@ -40,7 +41,7 @@ describe('CompactionPanel', () => {
     render(<CompactionPanel conversationId="c-1" />);
 
     expect(await screen.findByText('3820 токенов')).toBeInTheDocument();
-    expect(screen.getByText('42')).toBeInTheDocument();
+    expect(screen.getByText(/42 на 900 токенов/)).toBeInTheDocument();
     expect(screen.getByText('до реплики 27')).toBeInTheDocument();
     expect(screen.getByText('вручную')).toBeInTheDocument();
     expect(screen.getByText(/3820 → 2650 токенов/)).toBeInTheDocument();
@@ -50,7 +51,7 @@ describe('CompactionPanel', () => {
     installFetch({
       'GET /api/admin/compaction': () => json({ state: { ...state, uncovered: 3 }, runs: [] }),
       'POST /api/admin/compaction': () =>
-        json({ started: false, reason: 'сжимать нечего: 3 непокрытых реплик при хвосте 4', state }),
+        json({ started: false, reason: 'сжимать нечего: 3 непокрытых реплик на 90 токенов при хвосте 4 реплик и 1200 токенов', state }),
     });
 
     render(<CompactionPanel conversationId="c-1" />);
@@ -59,7 +60,7 @@ describe('CompactionPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Сжать контекст' }));
 
     await waitFor(() =>
-      expect(screen.getByText('сжимать нечего: 3 непокрытых реплик при хвосте 4')).toBeInTheDocument(),
+      expect(screen.getByText('сжимать нечего: 3 непокрытых реплик на 90 токенов при хвосте 4 реплик и 1200 токенов')).toBeInTheDocument(),
     );
     expect(screen.getByText('Прогонов ещё не было.')).toBeInTheDocument();
   });

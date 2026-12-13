@@ -414,6 +414,7 @@ export function clearReaction(conversationId: string, seq: number): Promise<void
 export type CompactionState = {
   estimate: number;
   uncovered: number;
+  uncovered_tokens: number;
   has_summary: boolean;
   covers_until_seq?: number;
   tail_messages: number;

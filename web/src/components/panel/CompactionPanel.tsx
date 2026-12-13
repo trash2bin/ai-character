@@ -1,4 +1,5 @@
 // Сжатие контекста в приёмке: объём контекста, ручной запуск, откат сводки и журнал прогонов.
+import { plural } from '../../lib/plural';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
@@ -133,16 +134,22 @@ export function CompactionPanel({ conversationId }: { conversationId: string }) 
         <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted">
           <div>
             <dt className="inline">В контексте: </dt>
-            <dd className="inline text-text">{state.estimate} токенов</dd>
+            <dd className="inline text-text">
+              {state.estimate} {plural(state.estimate, 'токен', 'токена', 'токенов')}
+            </dd>
           </div>
           <div>
             <dt className="inline">Непокрытых реплик: </dt>
-            <dd className="inline text-text">{state.uncovered}</dd>
+            <dd className="inline text-text">
+              {state.uncovered} на {state.uncovered_tokens}{' '}
+              {plural(state.uncovered_tokens, 'токен', 'токена', 'токенов')}
+            </dd>
           </div>
           <div>
             <dt className="inline">Хвост: </dt>
             <dd className="inline text-text">
-              {state.tail_messages} реплик, {state.tail_budget_tokens} токенов
+              {state.tail_messages} {plural(state.tail_messages, 'реплика', 'реплики', 'реплик')},{' '}
+              {state.tail_budget_tokens} {plural(state.tail_budget_tokens, 'токен', 'токена', 'токенов')}
             </dd>
           </div>
           <div>

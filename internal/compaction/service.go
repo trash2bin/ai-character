@@ -359,6 +359,7 @@ func (s *Service) estimate(ctx context.Context, conversationID, prompt string) (
 type State struct {
 	Estimate              int
 	Uncovered             int
+	UncoveredTokens       int
 	HasSummary            bool
 	SummaryCoversUntilSeq int64
 	TailMessages          int
@@ -435,6 +436,7 @@ func stateOf(previous *Summary, uncovered []Message, prompt string, settings Set
 	state := State{
 		Estimate:         Estimate(prompt, previous, messagesOf(uncovered)),
 		Uncovered:        len(uncovered),
+		UncoveredTokens:  tokensOf(messagesOf(uncovered)),
 		TailMessages:     settings.TailMessages,
 		TailBudgetTokens: settings.TailBudgetTokens,
 		SoftTokens:       settings.SoftTokens,

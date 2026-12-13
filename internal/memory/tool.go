@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	writeName       = "memory_fact_write"
-	archiveName     = "memory_search"
-	loreName        = "lore_search"
-	toolTimeout     = 5_000
+	writeName    = "memory_fact_write"
+	archiveName  = "memory_search"
+	loreName     = "lore_search"
+	writeTimeout = 5_000
+	// поиск упирается в сеть провайдера эмбеддингов, а не в базу
+	searchTimeout   = 20_000
 	maxArguments    = 2_048
 	searchKindsHint = "episode, summary или fact"
 )
@@ -78,7 +80,7 @@ func (h *writeHandler) Def() core.ToolDef {
 			"устойчивое: привычку, работу, отношение, важное событие. Если такой факт уже есть и он изменился, " +
 			"передай его идентификатор в replaces_id.",
 		InputSchema:       writeSchema,
-		TimeoutMillis:     toolTimeout,
+		TimeoutMillis:     writeTimeout,
 		CallLimit:         h.limit,
 		MaxArgumentsBytes: maxArguments,
 	}
@@ -149,7 +151,7 @@ func (h *searchHandler) Def() core.ToolDef {
 			Name:              loreName,
 			Description:       "Вспомнить общее: биографию, друзей, город и прошлые события жизни. Личных данных человека здесь нет.",
 			InputSchema:       loreSchema,
-			TimeoutMillis:     toolTimeout,
+			TimeoutMillis:     searchTimeout,
 			CallLimit:         h.limit,
 			MaxArgumentsBytes: maxArguments,
 		}
@@ -159,7 +161,7 @@ func (h *searchHandler) Def() core.ToolDef {
 		Description: "Вспомнить, что человек рассказывал раньше: эпизоды разговоров, сводки и запомненные факты. " +
 			"Перед заменой факта найди старый здесь и передай его идентификатор в replaces_id.",
 		InputSchema:       searchSchema,
-		TimeoutMillis:     toolTimeout,
+		TimeoutMillis:     searchTimeout,
 		CallLimit:         h.limit,
 		MaxArgumentsBytes: maxArguments,
 	}

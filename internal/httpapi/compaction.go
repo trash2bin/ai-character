@@ -34,6 +34,7 @@ type compactionRunAnswer struct {
 type compactionStateAnswer struct {
 	Estimate              int   `json:"estimate"`
 	Uncovered             int   `json:"uncovered"`
+	UncoveredTokens       int   `json:"uncovered_tokens"`
 	HasSummary            bool  `json:"has_summary"`
 	SummaryCoversUntilSeq int64 `json:"covers_until_seq,omitempty"`
 	TailMessages          int   `json:"tail_messages"`
@@ -155,6 +156,7 @@ func compactionStateAnswerOf(state compaction.State) compactionStateAnswer {
 	return compactionStateAnswer{
 		Estimate:              state.Estimate,
 		Uncovered:             state.Uncovered,
+		UncoveredTokens:       state.UncoveredTokens,
 		HasSummary:            state.HasSummary,
 		SummaryCoversUntilSeq: state.SummaryCoversUntilSeq,
 		TailMessages:          state.TailMessages,
@@ -166,7 +168,8 @@ func compactionStateAnswerOf(state compaction.State) compactionStateAnswer {
 }
 
 func nothingToCompactReason(state compaction.State) string {
-	return fmt.Sprintf("сжимать нечего: %d непокрытых реплик при хвосте %d", state.Uncovered, state.TailMessages)
+	return fmt.Sprintf("сжимать нечего: %d непокрытых реплик на %d токенов при хвосте %d реплик и %d токенов",
+		state.Uncovered, state.UncoveredTokens, state.TailMessages, state.TailBudgetTokens)
 }
 
 func compactionError(err error) error {
