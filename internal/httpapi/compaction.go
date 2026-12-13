@@ -1,9 +1,10 @@
-// Маршруты сжатия: журнал прогонов и откат активной сводки в приёмке.
+// Маршруты сжатия: журнал прогонов с состоянием, ручной запуск и откат сводки в приёмке.
 package httpapi
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 // то, что транспорт просит у сжатия.
 type Compaction interface {
 	Runs(ctx context.Context, conversationID string, limit int) ([]compaction.Run, error)
+	State(ctx context.Context, conversationID string) (compaction.State, error)
+	Start(ctx context.Context, conversationID string) (compaction.State, error)
 	Rollback(ctx context.Context, conversationID string) (compaction.Summary, error)
 }
 
@@ -28,8 +31,32 @@ type compactionRunAnswer struct {
 	At           string  `json:"at"`
 }
 
+type compactionStateAnswer struct {
+	Estimate              int   `json:"estimate"`
+	Uncovered             int   `json:"uncovered"`
+	HasSummary            bool  `json:"has_summary"`
+	SummaryCoversUntilSeq int64 `json:"covers_until_seq,omitempty"`
+	TailMessages          int   `json:"tail_messages"`
+	TailBudgetTokens      int   `json:"tail_budget_tokens"`
+	SoftTokens            int   `json:"soft_tokens"`
+	HardTokens            int   `json:"hard_tokens"`
+	Running               bool  `json:"running"`
+}
+
 type compactionJournalAnswer struct {
-	Runs []compactionRunAnswer `json:"runs"`
+	Runs  []compactionRunAnswer `json:"runs"`
+	State compactionStateAnswer `json:"state"`
+}
+
+type compactionStartRequest struct {
+	ConversationID string `json:"conversation_id"`
+}
+
+// started значит, что прогон пошёл в фоне; reason объясняет отказ без работы.
+type compactionStartAnswer struct {
+	Started bool                  `json:"started"`
+	Reason  string                `json:"reason,omitempty"`
+	State   compactionStateAnswer `json:"state"`
 }
 
 type compactionRollbackAnswer struct {
@@ -49,7 +76,15 @@ func (d Deps) compactionJournal() http.HandlerFunc {
 			WriteError(w, r, d.Log, compactionError(err))
 			return
 		}
-		answer := compactionJournalAnswer{Runs: make([]compactionRunAnswer, 0, len(runs))}
+		state, err := d.Compaction.State(r.Context(), conversationID)
+		if err != nil {
+			WriteError(w, r, d.Log, compactionError(err))
+			return
+		}
+		answer := compactionJournalAnswer{
+			Runs:  make([]compactionRunAnswer, 0, len(runs)),
+			State: compactionStateAnswerOf(state),
+		}
 		for _, run := range runs {
 			answer.Runs = append(answer.Runs, compactionRunAnswer{
 				ID:           run.ID,
@@ -64,6 +99,35 @@ func (d Deps) compactionJournal() http.HandlerFunc {
 			})
 		}
 		WriteJSON(w, http.StatusOK, answer)
+	}
+}
+
+// запуск по требованию человека: прогон идёт в фоне, ответ не ждёт модель
+func (d Deps) startCompaction() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body compactionStartRequest
+		if err := DecodeJSON(r, &body); err != nil {
+			WriteError(w, r, d.Log, err)
+			return
+		}
+		if body.ConversationID == "" {
+			WriteError(w, r, d.Log, Validation("нужен conversation_id"))
+			return
+		}
+		state, err := d.Compaction.Start(r.Context(), body.ConversationID)
+		// нечего сжимать это не ошибка: человеку нужна причина, а не отказ
+		if errors.Is(err, compaction.ErrNothingToCompact) {
+			reason := nothingToCompactReason(state)
+			d.Log.Info("compaction is not needed", "conversation", body.ConversationID,
+				"uncovered", state.Uncovered, "estimate", state.Estimate, "reason", reason)
+			WriteJSON(w, http.StatusOK, compactionStartAnswer{Reason: reason, State: compactionStateAnswerOf(state)})
+			return
+		}
+		if err != nil {
+			WriteError(w, r, d.Log, compactionError(err))
+			return
+		}
+		WriteJSON(w, http.StatusAccepted, compactionStartAnswer{Started: true, State: compactionStateAnswerOf(state)})
 	}
 }
 
@@ -87,8 +151,30 @@ func (d Deps) rollbackSummary() http.HandlerFunc {
 	}
 }
 
+func compactionStateAnswerOf(state compaction.State) compactionStateAnswer {
+	return compactionStateAnswer{
+		Estimate:              state.Estimate,
+		Uncovered:             state.Uncovered,
+		HasSummary:            state.HasSummary,
+		SummaryCoversUntilSeq: state.SummaryCoversUntilSeq,
+		TailMessages:          state.TailMessages,
+		TailBudgetTokens:      state.TailBudgetTokens,
+		SoftTokens:            state.SoftTokens,
+		HardTokens:            state.HardTokens,
+		Running:               state.Running,
+	}
+}
+
+func nothingToCompactReason(state compaction.State) string {
+	return fmt.Sprintf("сжимать нечего: %d непокрытых реплик при хвосте %d", state.Uncovered, state.TailMessages)
+}
+
 func compactionError(err error) error {
 	switch {
+	case errors.Is(err, compaction.ErrNothingToCompact):
+		return Validation("сжимать нечего")
+	case errors.Is(err, compaction.ErrNoPreviousSummary):
+		return Validation("откатывать некуда: активная сводка одна")
 	case errors.Is(err, compaction.ErrNotNeeded):
 		return NotFound()
 	case errors.Is(err, compaction.ErrBusy):

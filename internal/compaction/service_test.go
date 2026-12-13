@@ -85,7 +85,17 @@ func (f *fakeStore) SaveRun(_ context.Context, _ string, run Run) (int64, error)
 	return run.ID, nil
 }
 
-func (f *fakeStore) Runs(context.Context, string, int) ([]Run, error) { return f.runs, nil }
+func (f *fakeStore) Runs(context.Context, string, int) ([]Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.runs, nil
+}
+
+func (f *fakeStore) SummaryMissing() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.summary == nil
+}
 
 func (f *fakeStore) Idle(context.Context, string, time.Duration) (bool, error) { return f.idle, nil }
 
@@ -286,14 +296,6 @@ func TestEstimateDropsBelowSoftAfterCompaction(t *testing.T) {
 	}
 }
 
-func messagesOf(stored []Message) []core.Message {
-	messages := make([]core.Message, 0, len(stored))
-	for _, message := range stored {
-		messages = append(messages, message.Message)
-	}
-	return messages
-}
-
 func TestCompactionIsSkippedWhenItCannotHelp(t *testing.T) {
 	store := filledStore(t)
 	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
@@ -486,5 +488,140 @@ func TestSummaryIndexingFailureDoesNotFailCompaction(t *testing.T) {
 	}
 	if store.summary == nil || len(store.runs) != 1 || store.runs[0].Error != "" {
 		t.Fatalf("summary = %+v, runs = %+v", store.summary, store.runs)
+	}
+}
+
+// Ручной запуск не смотрит на мягкий порог: человек решает сам.
+func TestManualCompactionRunsBelowTheSoftThreshold(t *testing.T) {
+	store := filledStore(t)
+	runner := &fakeRunner{summary: "жили были"}
+	settings := testSettings()
+	settings.SoftTokens = 5000
+	settings.HardTokens = 6000
+	service := newService(store, runner, settings)
+	if err := service.MaybeCompact(context.Background(), "c1"); !errors.Is(err, ErrNotNeeded) {
+		t.Fatalf("automatic trigger on a small context: %v", err)
+	}
+	if err := service.CompactNow(context.Background(), "c1"); err != nil {
+		t.Fatalf("manual compaction: %v", err)
+	}
+	if store.summary == nil {
+		t.Fatal("summary is not saved")
+	}
+	if len(store.runs) != 1 || store.runs[0].Trigger != TriggerManual {
+		t.Fatalf("runs = %+v", store.runs)
+	}
+}
+
+// Слишком короткий отрезок не сжимается: сводка и хвост займут не меньше него.
+func TestManualCompactionRefusesAShortSegment(t *testing.T) {
+	tests := []struct {
+		name     string
+		messages int
+		text     string
+	}{
+		{name: "по числу реплик", messages: 4, text: strings.Repeat("я", 150)},
+		{name: "по объёму", messages: 10, text: "ок"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := &fakeStore{}
+			for i := 1; i <= test.messages; i++ {
+				store.messages = append(store.messages, Message{
+					Seq:     int64(i),
+					Message: core.Message{Role: core.RoleUser, Parts: []core.Part{{Kind: "text", Text: test.text}}},
+				})
+			}
+			runner := &fakeRunner{summary: "жили были"}
+			service := newService(store, runner, testSettings())
+			err := service.CompactNow(context.Background(), "c1")
+			if !errors.Is(err, ErrNothingToCompact) {
+				t.Fatalf("short segment: %v", err)
+			}
+			if store.summary != nil || len(store.runs) != 0 || len(runner.calls) != 0 {
+				t.Fatalf("compaction ran: summary %v, runs %+v, calls %d", store.summary, store.runs, len(runner.calls))
+			}
+		})
+	}
+}
+
+// Состояние показывает объём, непокрытые реплики и границу сводки.
+func TestStateShowsTheContextAndTheSummaryBoundary(t *testing.T) {
+	store := filledStore(t)
+	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
+	before, err := service.State(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if before.HasSummary || before.Uncovered != 10 || before.Estimate == 0 {
+		t.Fatalf("state without a summary = %+v", before)
+	}
+	if before.TailMessages != 2 || before.SoftTokens != 300 {
+		t.Fatalf("state has no settings: %+v", before)
+	}
+	if err := service.CompactNow(context.Background(), "c1"); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	after, err := service.State(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if !after.HasSummary || after.SummaryCoversUntilSeq != 8 || after.Uncovered != 2 {
+		t.Fatalf("state with a summary = %+v", after)
+	}
+	if after.Estimate >= before.Estimate {
+		t.Fatalf("context did not shrink: %d -> %d", before.Estimate, after.Estimate)
+	}
+}
+
+// Откат без предыдущей сводки это отдельный отказ, а не «нечего сжимать».
+func TestRollbackWithoutPreviousSummaryIsItsOwnRefusal(t *testing.T) {
+	store := filledStore(t)
+	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
+	if err := service.CompactNow(context.Background(), "c1"); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	_, err := service.Rollback(context.Background(), "c1")
+	if !errors.Is(err, ErrNoPreviousSummary) {
+		t.Fatalf("rollback of the only summary: %v", err)
+	}
+	if errors.Is(err, ErrNothingToCompact) || errors.Is(err, ErrNotNeeded) {
+		t.Fatalf("rollback refusal is mixed with compaction refusals: %v", err)
+	}
+}
+
+// Запуск из приёмки идёт в фоне: ответ не ждёт прогон модели.
+func TestManualStartRunsInTheBackground(t *testing.T) {
+	store := filledStore(t)
+	runner := &fakeRunner{summary: "жили были", block: make(chan struct{})}
+	service := newService(store, runner, testSettings())
+	state, err := service.Start(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if !state.Running || state.Uncovered != 10 || state.Estimate == 0 {
+		t.Fatalf("state after start = %+v", state)
+	}
+	// второй запуск при идущем прогоне отклоняется
+	if _, err := service.Start(context.Background(), "c1"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second start: %v", err)
+	}
+	close(runner.block)
+	deadline := time.Now().Add(2 * time.Second)
+	for store.SummaryMissing() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if store.SummaryMissing() {
+		t.Fatal("the background run saved no summary")
+	}
+}
+
+// Запуск из приёмки не идёт при активной сессии.
+func TestManualStartRefusesWhileTheSessionIsRunning(t *testing.T) {
+	store := filledStore(t)
+	store.active = true
+	service := newService(store, &fakeRunner{summary: "жили были"}, testSettings())
+	if _, err := service.Start(context.Background(), "c1"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("start during a session: %v", err)
 	}
 }

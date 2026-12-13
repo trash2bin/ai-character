@@ -56,6 +56,9 @@ type Prompter interface {
 	Prompt(ctx context.Context, conversationID string) (string, int, error)
 }
 
+// предел ручного прогона: человек уже нажал кнопку, отказ нужен только от зависшего провайдера.
+const manualTimeout = 5 * time.Minute
+
 type Service struct {
 	Store    Store
 	Runner   Runner
@@ -123,11 +126,25 @@ func (s *Service) MaybeCompact(ctx context.Context, conversationID string) error
 
 // Непокрытые сообщения сводятся в одну сводку, хвост остаётся дословным.
 func (s *Service) Compact(ctx context.Context, conversationID, trigger string) error {
+	return s.compact(ctx, conversationID, trigger, trigger == TriggerManual)
+}
+
+// Запуск по требованию человека: пороги и простой не смотрят, короткий отрезок не сжимают.
+func (s *Service) CompactNow(ctx context.Context, conversationID string) error {
+	return s.compact(ctx, conversationID, TriggerManual, true)
+}
+
+func (s *Service) compact(ctx context.Context, conversationID, trigger string, forced bool) error {
 	unlockRun, ok := s.enter(conversationID)
 	if !ok {
 		return ErrBusy
 	}
 	defer unlockRun()
+	return s.compactLocked(ctx, conversationID, trigger, forced)
+}
+
+// Работа сжатия: диалог уже занят прогоном.
+func (s *Service) compactLocked(ctx context.Context, conversationID, trigger string, forced bool) error {
 	// диалог помечается занятым на всё сжатие: реплики встают в очередь и не ждут в запросе
 	if s.Busy != nil {
 		s.Busy.Enter(conversationID)
@@ -161,39 +178,26 @@ func (s *Service) Compact(ctx context.Context, conversationID, trigger string) e
 	if err != nil {
 		return err
 	}
-	summary, hasSummary, err := s.Store.ActiveSummary(ctx, conversationID)
+	previous, uncovered, err := s.segment(ctx, conversationID)
 	if err != nil {
 		return err
 	}
-	var previous *Summary
-	if hasSummary {
-		previous = &summary
+	if forced && !worthCompacting(uncovered, settings) {
+		return fmt.Errorf("%w: %d uncovered messages", ErrNothingToCompact, len(uncovered))
 	}
-	from := int64(0)
-	if previous != nil {
-		from = previous.CoversUntilSeq
-	}
-	uncovered, err := s.Store.UncoveredMessages(ctx, conversationID, from)
-	if err != nil {
-		return err
-	}
-	messages := make([]core.Message, 0, len(uncovered))
-	for _, stored := range uncovered {
-		messages = append(messages, stored.Message)
-	}
-	tail := Tail(messages, settings.TailMessages, settings.TailBudgetTokens)
+	tail := Tail(messagesOf(uncovered), settings.TailMessages, settings.TailBudgetTokens)
 	coversUntil, pending := split(uncovered, len(uncovered)-len(tail))
 	if pending == 0 {
+		if forced {
+			return fmt.Errorf("%w: %d uncovered messages", ErrNothingToCompact, len(uncovered))
+		}
 		return fmt.Errorf("%w: nothing to summarize", ErrNotNeeded)
 	}
 
 	// сжатие, после которого оценка всё равно выше мягкого порога, только тратит деньги:
 	// промпт, хвост и сама сводка уже больше порога, и сжатие этого не изменит
-	floor, err := s.estimateWith(ctx, conversationID, prompt, nil, tail)
-	if err != nil {
-		return err
-	}
-	if floor+SummaryReserve(settings) >= settings.SoftTokens {
+	floor := Estimate(prompt, nil, tail)
+	if !forced && floor+SummaryReserve(settings) >= settings.SoftTokens {
 		s.log().Warn("compaction cannot help: the prompt and the tail exceed the soft threshold",
 			"conversation", conversationID, "floor_tokens", floor, "soft_tokens", settings.SoftTokens)
 		return fmt.Errorf("%w: the prompt and the tail are already above the soft threshold", ErrNotNeeded)
@@ -217,11 +221,7 @@ func (s *Service) Compact(ctx context.Context, conversationID, trigger string) e
 			s.log().Warn("summary is not indexed", "conversation", conversationID, "summary", written.ID, "error", err)
 		}
 	}
-	after, err := s.estimateWith(ctx, conversationID, prompt, &written, tail)
-	if err != nil {
-		s.log().Warn("compacted context is not measured", "conversation", conversationID, "error", err)
-	}
-	run.AfterTokens = after
+	run.AfterTokens = Estimate(prompt, &written, tail)
 	if _, err := s.Store.SaveRun(ctx, conversationID, run); err != nil {
 		s.log().Warn("compaction run is not recorded", "conversation", conversationID, "error", err)
 	}
@@ -290,7 +290,7 @@ func (s *Service) Rollback(ctx context.Context, conversationID string) (Summary,
 		return Summary{}, err
 	}
 	if !ok {
-		return Summary{}, fmt.Errorf("%w: there is no previous summary", ErrNotNeeded)
+		return Summary{}, fmt.Errorf("%w: the active summary is the only one", ErrNoPreviousSummary)
 	}
 	if _, err := s.Store.SaveRun(ctx, conversationID, Run{
 		Trigger:   TriggerManual,
@@ -345,34 +345,143 @@ func (s *Service) Await(ctx context.Context, conversationID string) error {
 	}
 }
 
+// Оценка считается по всему непокрытому логу: до сжатия модель получает именно его,
+// а после сжатия остаётся только хвост, и оценка падает ниже мягкого порога.
 func (s *Service) estimate(ctx context.Context, conversationID, prompt string) (int, error) {
-	summary, hasSummary, err := s.Store.ActiveSummary(ctx, conversationID)
+	previous, uncovered, err := s.segment(ctx, conversationID)
 	if err != nil {
 		return 0, err
 	}
+	return Estimate(prompt, previous, messagesOf(uncovered)), nil
+}
+
+// Состояние сжатия для приёмки: по нему человек решает, стоит ли нажимать кнопку.
+type State struct {
+	Estimate              int
+	Uncovered             int
+	HasSummary            bool
+	SummaryCoversUntilSeq int64
+	TailMessages          int
+	TailBudgetTokens      int
+	SoftTokens            int
+	HardTokens            int
+	Running               bool
+}
+
+// Объём контекста, непокрытые реплики, граница сводки и настройки хвоста.
+func (s *Service) State(ctx context.Context, conversationID string) (State, error) {
+	previous, uncovered, err := s.segment(ctx, conversationID)
+	if err != nil {
+		return State{}, err
+	}
+	prompt, err := s.prompt(ctx, conversationID)
+	if err != nil {
+		return State{}, err
+	}
+	return stateOf(previous, uncovered, prompt, s.settings(), s.inFlight(conversationID) != nil), nil
+}
+
+// Запуск по требованию человека: прогон идёт в фоне, потому что дольше любого запроса.
+// Место прогона занимается сразу: второй запуск не должен проскочить до горутины.
+func (s *Service) Start(ctx context.Context, conversationID string) (State, error) {
+	unlockRun, ok := s.enter(conversationID)
+	if !ok {
+		return State{}, ErrBusy
+	}
+	state, err := s.startState(ctx, conversationID)
+	if err != nil {
+		unlockRun()
+		return state, err
+	}
+	go func() {
+		defer unlockRun()
+		// отмена запроса не должна снимать прогон: человек уже нажал кнопку
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), manualTimeout)
+		defer cancel()
+		if err := s.compactLocked(runCtx, conversationID, TriggerManual, true); err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrNothingToCompact) {
+			s.log().Warn("manual compaction failed", "conversation", conversationID, "error", err)
+		}
+	}()
+	state.Running = true
+	return state, nil
+}
+
+// проверки перед фоновым прогоном: активная сессия и слишком короткий отрезок.
+func (s *Service) startState(ctx context.Context, conversationID string) (State, error) {
+	active, err := s.Store.SessionActive(ctx, conversationID)
+	if err != nil {
+		return State{}, err
+	}
+	if active {
+		return State{}, fmt.Errorf("%w: the session is running", ErrBusy)
+	}
+	previous, uncovered, err := s.segment(ctx, conversationID)
+	if err != nil {
+		return State{}, err
+	}
+	prompt, err := s.prompt(ctx, conversationID)
+	if err != nil {
+		return State{}, err
+	}
+	settings := s.settings()
+	state := stateOf(previous, uncovered, prompt, settings, false)
+	if !worthCompacting(uncovered, settings) {
+		return state, fmt.Errorf("%w: %d uncovered messages", ErrNothingToCompact, len(uncovered))
+	}
+	return state, nil
+}
+
+func stateOf(previous *Summary, uncovered []Message, prompt string, settings Settings, running bool) State {
+	state := State{
+		Estimate:         Estimate(prompt, previous, messagesOf(uncovered)),
+		Uncovered:        len(uncovered),
+		TailMessages:     settings.TailMessages,
+		TailBudgetTokens: settings.TailBudgetTokens,
+		SoftTokens:       settings.SoftTokens,
+		HardTokens:       settings.HardTokens,
+		Running:          running,
+	}
+	if previous != nil {
+		state.HasSummary = true
+		state.SummaryCoversUntilSeq = previous.CoversUntilSeq
+	}
+	return state
+}
+
+// Сжатие выгодно, только если отрезок больше удвоенного хвоста:
+// иначе сводка вместе с хвостом займут не меньше, чем сам отрезок.
+func worthCompacting(uncovered []Message, settings Settings) bool {
+	if len(uncovered) <= 2*settings.TailMessages {
+		return false
+	}
+	return tokensOf(messagesOf(uncovered)) > 2*settings.TailBudgetTokens
+}
+
+func messagesOf(stored []Message) []core.Message {
+	messages := make([]core.Message, 0, len(stored))
+	for _, one := range stored {
+		messages = append(messages, one.Message)
+	}
+	return messages
+}
+
+// Предыдущая сводка и сообщения после её границы.
+func (s *Service) segment(ctx context.Context, conversationID string) (*Summary, []Message, error) {
+	summary, hasSummary, err := s.Store.ActiveSummary(ctx, conversationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	from := int64(0)
 	var previous *Summary
 	if hasSummary {
 		previous = &summary
-	}
-	from := int64(0)
-	if previous != nil {
-		from = previous.CoversUntilSeq
+		from = summary.CoversUntilSeq
 	}
 	uncovered, err := s.Store.UncoveredMessages(ctx, conversationID, from)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-	// считается весь непокрытый лог: до сжатия модель получает именно его,
-	// а после сжатия остаётся только хвост, и оценка падает ниже мягкого порога
-	messages := make([]core.Message, 0, len(uncovered))
-	for _, stored := range uncovered {
-		messages = append(messages, stored.Message)
-	}
-	return s.estimateWith(ctx, conversationID, prompt, previous, messages)
-}
-
-func (s *Service) estimateWith(_ context.Context, _ string, prompt string, summary *Summary, tail []core.Message) (int, error) {
-	return Estimate(prompt, summary, tail), nil
+	return previous, uncovered, nil
 }
 
 func (s *Service) prompt(ctx context.Context, conversationID string) (string, error) {

@@ -410,3 +410,45 @@ export function clearReaction(conversationId: string, seq: number): Promise<void
   return call<void>(`/api/conversations/${conversationId}/messages/${seq}/reaction`, { method: 'DELETE' });
 }
 
+
+export type CompactionState = {
+  estimate: number;
+  uncovered: number;
+  has_summary: boolean;
+  covers_until_seq?: number;
+  tail_messages: number;
+  tail_budget_tokens: number;
+  soft_tokens: number;
+  hard_tokens: number;
+  running: boolean;
+};
+
+export type CompactionRun = {
+  id: number;
+  trigger: string;
+  before_tokens: number;
+  after_tokens: number;
+  summary_id?: number;
+  model: string;
+  cost_usd: number;
+  error?: string;
+  at: string;
+};
+
+export type CompactionJournal = { runs: CompactionRun[]; state: CompactionState };
+
+export function loadCompaction(conversationId: string): Promise<CompactionJournal> {
+  return call<CompactionJournal>(`/api/admin/compaction?conversation_id=${encodeURIComponent(conversationId)}`);
+}
+
+export function startCompaction(
+  conversationId: string,
+): Promise<{ started: boolean; reason?: string; state: CompactionState }> {
+  return call('/api/admin/compaction', { method: 'POST', body: JSON.stringify({ conversation_id: conversationId }) });
+}
+
+export function rollbackCompaction(conversationId: string): Promise<{ covers_until_seq: number; narrative: string }> {
+  return call(`/api/admin/compaction/rollback?conversation_id=${encodeURIComponent(conversationId)}`, {
+    method: 'POST',
+  });
+}

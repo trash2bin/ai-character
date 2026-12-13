@@ -24,6 +24,7 @@ func (d Deps) adminRoutes(mux *http.ServeMux) {
 	}
 	if d.Compaction != nil {
 		mux.Handle("GET /api/admin/compaction", d.compactionJournal())
+		mux.Handle("POST /api/admin/compaction", d.startCompaction())
 		mux.Handle("POST /api/admin/compaction/rollback", d.rollbackSummary())
 	}
 	if d.Life != nil {
@@ -48,6 +49,7 @@ func adminActions(w http.ResponseWriter, r *http.Request) {
 			"PUT /api/admin/life/arcs/{slug}",
 			"POST /api/admin/life/advance",
 			"GET /api/admin/compaction",
+			"POST /api/admin/compaction",
 			"POST /api/admin/compaction/rollback",
 			"PUT /api/admin/mood",
 			"POST /api/admin/mood/reset",

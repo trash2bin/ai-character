@@ -3,6 +3,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { AVATAR_STATES, Avatar } from '../chat/Avatar';
 import { ApiError } from '../../lib/api';
 import { CharacterCardView } from './CharacterCard';
+import { CompactionPanel } from './CompactionPanel';
 import { GreetingEditor } from './GreetingEditor';
 import { LifeEditor } from './LifeEditor';
 import { MemoryPanel } from './MemoryPanel';
@@ -86,6 +87,7 @@ export function Panel({
         <LifeEditor conversationId={conversationId} onRefreshConversation={onRefreshConversation} />
         <MoodEditor />
         <NewsEditor />
+        <CompactionPanel conversationId={conversationId ?? ''} />
         <div className="mt-4 rounded-[13px] border border-line bg-surface-2 p-4">
           <p className="text-[13px] font-medium">Состояния аватара</p>
           <div className="mt-3 grid grid-cols-3 gap-3">

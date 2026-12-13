@@ -28,6 +28,12 @@ var (
 
 	// модель не вернула годную сводку.
 	ErrInvalidSummary = errors.New("summary is not valid")
+
+	// ручной запуск на слишком коротком отрезке: сводка и хвост займут не меньше него.
+	ErrNothingToCompact = errors.New("there is nothing to compact")
+
+	// активная сводка одна, откатывать некуда.
+	ErrNoPreviousSummary = errors.New("there is no previous summary")
 )
 
 // то, что персонаж обещал или ждёт.
