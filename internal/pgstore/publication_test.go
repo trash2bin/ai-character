@@ -60,6 +60,7 @@ func machineMessages(t *testing.T, store *Store, conversationID string) int {
 // сессия идёт → вставка откладывается, следующая попытка публикует событие
 func TestDeferredPublicationIsPublishedByTheNextTurn(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	seedSpeakingEvent(t, store)
 	const conversationID = "conv-deferred"
@@ -102,6 +103,7 @@ func TestDeferredPublicationIsPublishedByTheNextTurn(t *testing.T) {
 // схлопнутые события не публикуются по отдельности: на остаток одна строка
 func TestCollapsedEventsAreNotPublishedOneByOne(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	seedSpeakingEvent(t, store)
 	const conversationID = "conv-collapse"
@@ -122,6 +124,7 @@ func TestCollapsedEventsAreNotPublishedOneByOne(t *testing.T) {
 // подробности события живут в скрытой заметке: модель видит их в контексте, человек в переписке нет
 func TestPublishedEventLeavesHiddenNote(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	snapshot := life.Snapshot{
 		Arcs: []life.Arc{{ID: "note-arc", Title: "Тест", Active: true}},
@@ -172,6 +175,7 @@ func TestPublishedEventLeavesHiddenNote(t *testing.T) {
 // сгенерированная подробность попадает в контекст того же хода и ни разу не публикуется
 func TestGeneratedDetailReachesTheTurnContext(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	// канон персонажа нужен генерации: из него берётся строка о персонаже и друзья
 	characterID := seededMood(t, store)
@@ -242,6 +246,7 @@ func (g *generationRunner) runs() int {
 // слот генерации занимается один раз: второй ход в том же часе прогон не повторит
 func TestLifeGenerationSlotIsClaimedOnce(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	seedConversation(t, store, "conv-claim", 0)
 	slot := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 	"github.com/trash2bin/ai-character/internal/life"
 )
@@ -412,7 +413,7 @@ func (s *Store) LifeCanon(ctx context.Context, characterID, conversationID strin
 	if err != nil {
 		return life.Canon{}, err
 	}
-	places, err := s.CityPlaces(ctx)
+	places, err := s.CityPlaces(ctx, city.PlaceFilter{})
 	if err != nil {
 		return life.Canon{}, err
 	}

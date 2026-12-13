@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/trash2bin/ai-character/internal/city"
+
 	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
@@ -38,14 +40,12 @@ type Writer interface {
 // сколько последних реакций попадает в контекст: свежие важнее старых.
 const reactionsLimit = 5
 
+// места в блоке города ограничены: модель видит знакомые адреса, а не весь справочник.
+const cityPlacesLimit = 8
+
 // даёт метку настроения и причину последнего изменения.
 type MoodReader interface {
 	MoodLine(ctx context.Context, characterID string) (MoodLine, error)
-}
-
-// отдаёт новости, отобранные для диалога, и запоминает их след в этом диалоге.
-type NewsReader interface {
-	NewsLines(ctx context.Context, conversationID string) ([]string, error)
 }
 
 // скрытый поток: заметки о событиях жизни, которых человек не видит.
@@ -62,9 +62,10 @@ type PromptFacts struct {
 	Limit  int
 }
 
-// город персонажа: он живёт в конкретном месте, и это видно в контексте.
+// город персонажа: профиль из справочника и знакомые места, а не строка в коде.
 type CityReader interface {
-	CityName(ctx context.Context) (string, error)
+	CityProfile(ctx context.Context) (city.Profile, error)
+	CityPlaces(ctx context.Context, filter city.PlaceFilter) ([]city.Place, error)
 }
 
 // реакции человека на реплики персонажа: они приходят в контекст событием, а не числами.
@@ -82,8 +83,6 @@ type Composer struct {
 	Writer Writer
 	// Mood необязателен: без него в контексте нет строки настроения.
 	Mood MoodReader
-	// News необязателен: без него в контексте нет блока новостей.
-	News NewsReader
 	// Notes необязателен: без него в контексте нет скрытых заметок.
 	Notes NotesReader
 	// NotesLimit ограничивает блок заметок: они не сжимаются сводкой.
@@ -203,14 +202,6 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 			context.Mood = line
 		}
 	}
-	if c.News != nil && conversationID != "" {
-		// новости не блокируют ответ: без них блок просто отсутствует
-		if lines, err := c.News.NewsLines(ctx, conversationID); err == nil {
-			context.News = lines
-		} else if c.Log != nil {
-			c.Log.Warn("news are not in the context", "conversation", conversationID, "error", err)
-		}
-	}
 	if c.Facts != nil && conversationID != "" {
 		limit := c.FactsLimit
 		if limit <= 0 {
@@ -228,8 +219,8 @@ func (c *Composer) Prompt(ctx context.Context, conversationID string) (string, i
 	}
 	if c.City != nil {
 		// город не блокирует ответ: без справочника блок просто отсутствует
-		if name, err := c.City.CityName(ctx); err == nil {
-			context.City = name
+		if profile, err := c.City.CityProfile(ctx); err == nil {
+			context.City = c.cityContext(ctx, profile)
 		} else if c.Log != nil {
 			c.Log.Warn("city is not in the context", "error", err)
 		}
@@ -299,4 +290,30 @@ func (c *Composer) load(ctx context.Context) (Snapshot, int, error) {
 		return Snapshot{}, 0, fmt.Errorf("load version: %w", err)
 	}
 	return Snapshot{Profile: profile, Friends: friends, Topics: topics, Rules: rules}, version, nil
+}
+
+func (c *Composer) cityContext(ctx context.Context, profile city.Profile) CityContext {
+	context := CityContext{Name: profile.Name, Country: profile.Country}
+	// блок собирается по названию: пустой профиль это заглушка миграции, её в промпт не пускаем
+	if profile.Name == "" {
+		return CityContext{}
+	}
+	places, err := c.City.CityPlaces(ctx, city.PlaceFilter{})
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("city places are not in the context", "error", err)
+		}
+		return context
+	}
+	for _, place := range places {
+		if len(context.Places) == cityPlacesLimit {
+			break
+		}
+		if place.District == "" {
+			context.Places = append(context.Places, place.Name)
+			continue
+		}
+		context.Places = append(context.Places, place.Name+" ("+place.District+")")
+	}
+	return context
 }

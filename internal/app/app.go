@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/trash2bin/ai-character/internal/busy"
 	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/compaction"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/jobs"
@@ -94,12 +96,16 @@ func New(deps Deps) (*App, error) {
 		TTL:        deps.Config.News.TTL,
 		Timeout:    deps.Config.News.Timeout,
 		Window:     deps.Config.News.Window,
-		Limit:      deps.Config.News.Limit,
 		Sources:    news.DefaultSettings().Sources,
 		MaxItems:   deps.Config.News.MaxItems,
-		Candidates: deps.Config.News.Candidates,
 		RetryAfter: deps.Config.News.RetryAfter,
 	}
+	// таймзона живёт в профиле города: второго источника времени быть не должно
+	cityProfile, err := storage.CityProfile(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	location := lifeLocation(cityProfile, deps.Log)
 	newsCollector := &news.Collector{
 		Store:    storage,
 		Fetcher:  news.NewFetcher(newsSettings.Timeout, newsSettings.MaxItems),
@@ -120,13 +126,17 @@ func New(deps Deps) (*App, error) {
 		Store: storage, Embedder: memoryEmbedder,
 		DefaultLimit: deps.Config.Memory.SearchLimit, MinSimilarity: deps.Config.Memory.MinSimilarity,
 	}
-	factory := tools.NewFactory(
+	builders := []tools.Builder{
 		mood.NewTool(deps.Config.Character.ID, storage, moodSettings, deps.Config.Mood.MaxCallsPerSession),
-		news.NewTool(storage, newsSettings.Window),
 		memory.NewWriteTool(memoryWriter, deps.Config.Memory.MaxCallsPerSession),
 		memory.NewSearchTool(memorySearcher, deps.Config.Memory.MaxCallsPerSession),
 		memory.NewLoreTool(memorySearcher, deps.Config.Memory.MaxCallsPerSession),
-	)
+	}
+	// новости читаются двумя тулами: сводка и одна новость, оба без похода в сеть
+	builders = append(builders, news.NewTools(storage, news.ToolSettings{
+		Window: newsSettings.Window, Location: location, Log: deps.Log,
+	})...)
+	factory := tools.NewFactory(builders...)
 	service, err := agent.NewService(agent.Dependencies{
 		LLM:           router,
 		Tools:         func(ref core.SessionRef) agenttools.ToolProvider { return factory.Provider(ref) },
@@ -163,7 +173,6 @@ func New(deps Deps) (*App, error) {
 		Reader:     storage,
 		Writer:     storage,
 		Mood:       storage,
-		News:       newsCollector,
 		Notes:      storage,
 		NotesLimit: deps.Config.Compaction.MaxNotes,
 		Log:        deps.Log,
@@ -185,7 +194,7 @@ func New(deps Deps) (*App, error) {
 	backgroundRunner := &jobs.Runner{Service: backgroundService, Front: FrontID, Registry: backgroundRegistry, Logger: deps.Log}
 	lifeEngine := &life.Engine{
 		Mood:    moodService,
-		CatchUp: life.NewService(storage, lifeLocation(deps.Config.Life.Timezone), deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
+		CatchUp: life.NewService(storage, location, deps.Config.Life.MaxPublications, deps.Config.Life.MaxCatchUpSlots),
 		Publisher: &life.Publisher{
 			Store: storage,
 		},
@@ -195,7 +204,7 @@ func New(deps Deps) (*App, error) {
 			CharacterID: deps.Config.Character.ID,
 			Quiet:       time.Duration(deps.Config.Life.QuietHours) * time.Hour,
 			Timeout:     deps.Config.Life.GenerationTimeout,
-			Location:    lifeLocation(deps.Config.Life.Timezone),
+			Location:    location,
 			Log:         deps.Log,
 		},
 		Log: deps.Log,
@@ -263,11 +272,17 @@ func jobServiceOf(deps Deps, storage *pgstore.Store, router *llm.Router, metrics
 	return service, nil
 }
 
-// неизвестная зона уже отсеяна конфигурацией, здесь достаточно UTC как запасного варианта.
-func lifeLocation(name string) *time.Location {
-	location, err := time.LoadLocation(name)
+// время жизни и даты новостей считаются по городу персонажа: без профиля остаётся UTC.
+func lifeLocation(profile city.Profile, log *slog.Logger) *time.Location {
+	location, err := profile.Location()
 	if err != nil {
+		if log != nil {
+			log.Warn("city timezone is not in the profile", "city", profile.Slug, "error", err)
+		}
 		return time.UTC
+	}
+	if profile.Empty() && log != nil {
+		log.Warn("city is not seeded: life and news go by UTC, run make seed-city")
 	}
 	return location
 }

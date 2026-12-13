@@ -50,61 +50,6 @@ func TestSameLinkFromTwoSourcesCollapses(t *testing.T) {
 	}
 }
 
-func TestSelectWeighsPlaceOverTopicAndFreshnessOverBoth(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	vocabulary := Vocabulary{
-		Places: map[string][]string{"avrora": {"Аврора", "Невский проспект"}},
-		Topics: map[string][]string{"kino": {"кино", "плёночное"}},
-	}
-	items := []Item{
-		{ID: 1, Title: "В городе открыли новый сквер", URL: "https://example.ru/1", PublishedAt: now.Add(-time.Hour)},
-		{ID: 2, Title: "Кинотеатр «Аврора» показал плёночное кино", URL: "https://example.ru/2", PublishedAt: now.Add(-5 * time.Hour)},
-		{ID: 3, Title: "Фестиваль плёночного кино пройдёт в июне", URL: "https://example.ru/3", PublishedAt: now.Add(-2 * time.Hour)},
-		{ID: 4, Title: "Ремонт на Невском проспекте закончили", URL: "https://example.ru/4", PublishedAt: now.Add(-30 * time.Hour)},
-	}
-	selected := Select(items, vocabulary, now, 3)
-	if len(selected) != 3 {
-		t.Fatalf("selected %d", len(selected))
-	}
-	if selected[0].ID != 2 {
-		t.Fatalf("place match is not first: %+v", selected[0])
-	}
-	if !strings.Contains(selected[0].Why, "место") {
-		t.Fatalf("why = %q", selected[0].Why)
-	}
-	// тема без места идёт после места, свежесть решает внутри группы
-	if selected[1].ID != 3 || selected[2].ID != 4 {
-		t.Fatalf("order = %d, %d", selected[1].ID, selected[2].ID)
-	}
-	for _, item := range selected {
-		if item.ID == 1 {
-			t.Fatal("news without a match made it into the context")
-		}
-	}
-}
-
-func TestSelectDropsItemsWithoutALink(t *testing.T) {
-	now := time.Now()
-	items := []Item{{ID: 1, Title: "Кино без ссылки", PublishedAt: now}}
-	vocabulary := Vocabulary{Topics: map[string][]string{"kino": {"кино"}}}
-	if selected := Select(items, vocabulary, now, 5); len(selected) != 0 {
-		t.Fatalf("selected %+v", selected)
-	}
-}
-
-func TestTagsMarkPlaceAndTopic(t *testing.T) {
-	places, topics := Tags("На Невском проспекте снова пробки", Vocabulary{
-		Places: map[string][]string{"avrora": {"Невский проспект"}},
-		Topics: map[string][]string{"kino": {"кино"}},
-	})
-	if len(places) != 1 || places[0] != "avrora" {
-		t.Fatalf("places = %v", places)
-	}
-	if len(topics) != 0 {
-		t.Fatalf("topics = %v", topics)
-	}
-}
-
 func TestFetchReadsFeedAndSkipsEntriesWithoutLink(t *testing.T) {
 	const feed = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 	<item><title>Кинотеатр «Аврора» открылся после ремонта</title><link>https://example.ru/a?utm_source=rss</link>
@@ -124,7 +69,7 @@ func TestFetchReadsFeedAndSkipsEntriesWithoutLink(t *testing.T) {
 	defer server.Close()
 
 	fetcher := NewFetcher(2*time.Second, 10)
-	source := Source{ID: "fontanka", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: server.URL}
+	source := Source{ID: "fontanka", Level: LevelCity, Language: "ru", URL: server.URL}
 	result, err := fetcher.Fetch(context.Background(), source, State{})
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
@@ -160,14 +105,9 @@ func TestFetchReportsSourceFailure(t *testing.T) {
 	defer server.Close()
 
 	fetcher := NewFetcher(time.Second, 5)
-	source := Source{ID: "tass", Level: LevelCountry, Kind: KindRSS, Language: "ru", URL: server.URL}
+	source := Source{ID: "tass", Level: LevelCountry, Language: "ru", URL: server.URL}
 	if _, err := fetcher.Fetch(context.Background(), source, State{}); !errors.Is(err, ErrSource) {
 		t.Fatalf("want ErrSource, got %v", err)
-	}
-	// источник с ручным вводом в сеть не ходит
-	manual := Source{ID: "afisha", Level: LevelCity, Kind: KindManual, Language: "ru", URL: server.URL}
-	if _, err := fetcher.Fetch(context.Background(), manual, State{}); !errors.Is(err, ErrSource) {
-		t.Fatalf("manual source: %v", err)
 	}
 }
 

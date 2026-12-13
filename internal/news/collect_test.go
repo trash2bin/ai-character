@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,31 +16,32 @@ import (
 
 	"github.com/trash2bin/agentygo/core"
 	kstore "github.com/trash2bin/agentygo/store"
+
+	"github.com/trash2bin/ai-character/internal/tools"
 )
 
-// fakeStore держит источники и новости в памяти: сборщику этого хватает.
+// fakeStore держит источники и новости в памяти: сборщику и тулам этого хватает.
 type fakeStore struct {
 	sources     []Source
 	states      map[string]State
 	items       []Item
-	used        map[string][]int64
-	vocab       Vocabulary
+	used        map[string][]string
+	reasons     map[string][]string
 	lastSave    time.Time
 	lastAttempt time.Time
 	owners      map[string]string
 	saveCalls   int
+	// busy изображает блокировку, взятую другим процессом
+	busy bool
 }
 
 func newFakeStore(sources ...Source) *fakeStore {
 	return &fakeStore{
 		sources: sources,
 		states:  map[string]State{},
-		used:    map[string][]int64{},
+		used:    map[string][]string{},
+		reasons: map[string][]string{},
 		owners:  map[string]string{"conv-1": "user-1"},
-		vocab: Vocabulary{
-			Places: map[string][]string{"avrora": {"Невский проспект"}},
-			Topics: map[string][]string{"cinema": {"кинотеатр", "кино"}},
-		},
 	}
 }
 
@@ -77,22 +79,42 @@ func (f *fakeStore) SaveNews(_ context.Context, items []Item) (int, error) {
 	return len(items), nil
 }
 
-func (f *fakeStore) RecentNews(_ context.Context, _ time.Time, limit int, level Level) ([]Item, error) {
+func (f *fakeStore) RecentNews(_ context.Context, since time.Time, limit int, level Level) ([]Item, error) {
 	items := make([]Item, 0, len(f.items))
 	for _, item := range f.items {
 		if level != "" && item.Level != level {
 			continue
 		}
+		if item.PublishedAt.Before(since) {
+			continue
+		}
 		items = append(items, item)
 	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].PublishedAt.After(items[j].PublishedAt) })
 	if limit > len(items) {
 		limit = len(items)
 	}
 	return items[:limit], nil
 }
 
+func (f *fakeStore) NewsItem(_ context.Context, id int64) (Item, error) {
+	for _, item := range f.items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return Item{}, ErrNotFound
+}
+
 func (f *fakeStore) LatestNewsAttempt(_ context.Context) (time.Time, error) {
 	return f.lastAttempt, nil
+}
+
+func (f *fakeStore) TryLockNewsRefresh(_ context.Context) (func(), bool, error) {
+	if f.busy {
+		return nil, false, nil
+	}
+	return func() {}, true, nil
 }
 
 func (f *fakeStore) ConversationOwner(_ context.Context, conversationID string) (string, error) {
@@ -105,33 +127,28 @@ func (f *fakeStore) ConversationOwner(_ context.Context, conversationID string) 
 
 func (f *fakeStore) SaveConversationNews(_ context.Context, conversationID string, selected []Selected) error {
 	for _, item := range selected {
-		f.used[conversationID] = append(f.used[conversationID], item.ID)
+		f.used[conversationID] = append(f.used[conversationID], item.Title)
+		f.reasons[conversationID] = append(f.reasons[conversationID], item.Why)
 	}
 	return nil
 }
 
 func (f *fakeStore) ConversationNews(_ context.Context, conversationID string) ([]Used, error) {
-	ids := f.used[conversationID]
-	used := make([]Used, 0, len(ids))
-	for _, item := range f.items {
-		for _, id := range ids {
-			if item.ID == id {
-				used = append(used, Used{ID: item.ID, Title: item.Title, URL: item.URL, SourceName: item.SourceName})
-			}
-		}
+	titles := f.used[conversationID]
+	used := make([]Used, 0, len(titles))
+	for _, title := range titles {
+		used = append(used, Used{Title: title})
 	}
 	return used, nil
 }
 
-func (f *fakeStore) Vocabulary(_ context.Context) (Vocabulary, error) { return f.vocab, nil }
-
 // feedServer отдаёт одну ленту и считает запросы.
-func feedServer(t *testing.T, title string, calls *atomic.Int64) *httptest.Server {
+func feedServer(t *testing.T, calls *atomic.Int64) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		_, _ = io.WriteString(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item>`+
-			`<title>`+title+`</title><link>https://example.ru/`+title+`</link>`+
+			`<title>kino</title><link>https://example.ru/kino</link>`+
 			`<description>кратко</description><pubDate>Fri, 06 Mar 2026 10:00:00 +0300</pubDate></item>`+
 			`</channel></rss>`)
 	}))
@@ -140,22 +157,38 @@ func feedServer(t *testing.T, title string, calls *atomic.Int64) *httptest.Serve
 }
 
 func testCollector(store Store, now time.Time) *Collector {
-	settings := DefaultSettings()
 	return &Collector{
 		Store:    store,
 		Fetcher:  NewFetcher(2*time.Second, 10),
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:      func() time.Time { return now },
-		Settings: settings,
+		Settings: DefaultSettings(),
 	}
+}
+
+func testTools(location *time.Location) ToolSettings {
+	return ToolSettings{Window: 24 * time.Hour, Location: location, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+}
+
+// handlerOf собирает тул по имени: фабрика сортирует их, поэтому ищем по объявлению.
+func handlerOf(t *testing.T, cache Cache, settings ToolSettings, ref core.SessionRef, name string) tools.Handler {
+	t.Helper()
+	for _, build := range NewTools(cache, settings) {
+		handler := build(ref)
+		if handler.Def().Name == name {
+			return handler
+		}
+	}
+	t.Fatalf("tool %s is not built", name)
+	return nil
 }
 
 func TestRefreshSkipsDisabledSource(t *testing.T) {
 	var calls atomic.Int64
-	server := feedServer(t, "kino", &calls)
+	server := feedServer(t, &calls)
 	store := newFakeStore(
-		Source{ID: "on", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: server.URL, Active: true},
-		Source{ID: "off", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: server.URL, Active: false},
+		Source{ID: "on", Level: LevelCity, Language: "ru", URL: server.URL, Active: true},
+		Source{ID: "off", Level: LevelCity, Language: "ru", URL: server.URL, Active: false},
 	)
 	collector := testCollector(store, time.Now().UTC())
 	result, err := collector.Refresh(context.Background())
@@ -170,17 +203,33 @@ func TestRefreshSkipsDisabledSource(t *testing.T) {
 	}
 }
 
+// сбор запускает один процесс: второй видит занятую блокировку и не ходит в ленты
+func TestRefreshSkipsWhenAnotherProcessHoldsTheLock(t *testing.T) {
+	var calls atomic.Int64
+	server := feedServer(t, &calls)
+	store := newFakeStore(Source{ID: "on", Level: LevelCity, Language: "ru", URL: server.URL, Active: true})
+	store.busy = true
+	collector := testCollector(store, time.Now().UTC())
+	result, err := collector.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if result.Sources != 0 || calls.Load() != 0 {
+		t.Fatalf("sources = %d, requests = %d, want a silent skip", result.Sources, calls.Load())
+	}
+}
+
 func TestRefreshKeepsGoingWhenOneSourceFails(t *testing.T) {
 	var calls atomic.Int64
-	good := feedServer(t, "kino", &calls)
+	good := feedServer(t, &calls)
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer bad.Close()
 
 	store := newFakeStore(
-		Source{ID: "bad", Level: LevelCountry, Kind: KindRSS, Language: "ru", URL: bad.URL, Active: true},
-		Source{ID: "good", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: good.URL, Active: true},
+		Source{ID: "bad", Level: LevelCountry, Language: "ru", URL: bad.URL, Active: true},
+		Source{ID: "good", Level: LevelCity, Language: "ru", URL: good.URL, Active: true},
 	)
 	collector := testCollector(store, time.Now().UTC())
 	result, err := collector.Refresh(context.Background())
@@ -203,9 +252,9 @@ func TestRefreshKeepsGoingWhenOneSourceFails(t *testing.T) {
 
 func TestMaybeRefreshRespectsFreshness(t *testing.T) {
 	var calls atomic.Int64
-	server := feedServer(t, "kino", &calls)
+	server := feedServer(t, &calls)
 	now := time.Date(2026, 3, 6, 12, 0, 0, 0, time.UTC)
-	store := newFakeStore(Source{ID: "on", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: server.URL, Active: true})
+	store := newFakeStore(Source{ID: "on", Level: LevelCity, Language: "ru", URL: server.URL, Active: true})
 
 	// данные свежие: внешних запросов нет
 	store.lastSave = now.Add(-time.Minute)
@@ -228,44 +277,6 @@ func TestMaybeRefreshRespectsFreshness(t *testing.T) {
 	}
 }
 
-func TestNewsLinesCarrySourceAndLink(t *testing.T) {
-	now := time.Date(2026, 3, 6, 12, 0, 0, 0, time.UTC)
-	store := newFakeStore()
-	store.items = []Item{{
-		ID: 7, SourceID: "fontanka", SourceName: "Фонтанка", Level: LevelCity,
-		Title: "На Невском открыли старый кинотеатр", Summary: "Зал обещают вернуть к весне",
-		URL: "https://example.ru/a", CanonicalURL: "https://example.ru/a", PublishedAt: now.Add(-time.Hour),
-	}}
-	collector := testCollector(store, now)
-	lines, err := collector.NewsLines(context.Background(), "conv-1")
-	if err != nil {
-		t.Fatalf("lines: %v", err)
-	}
-	if len(lines) != 1 {
-		t.Fatalf("lines = %v", lines)
-	}
-	for _, want := range []string{"кинотеатр", "Фонтанка", "https://example.ru/a"} {
-		if !strings.Contains(lines[0], want) {
-			t.Fatalf("line %q has no %q", lines[0], want)
-		}
-	}
-	// новость запомнена за диалогом: фронт покажет источник
-	if len(store.used["conv-1"]) != 1 || store.used["conv-1"][0] != 7 {
-		t.Fatalf("used = %v", store.used["conv-1"])
-	}
-}
-
-func TestEmptyCacheGivesNoLines(t *testing.T) {
-	collector := testCollector(newFakeStore(), time.Now().UTC())
-	lines, err := collector.NewsLines(context.Background(), "conv-1")
-	if err != nil {
-		t.Fatalf("lines: %v", err)
-	}
-	if len(lines) != 0 {
-		t.Fatalf("lines = %v", lines)
-	}
-}
-
 func TestReadNewsToolServesTheCache(t *testing.T) {
 	now := time.Now().UTC()
 	store := newFakeStore()
@@ -279,7 +290,8 @@ func TestReadNewsToolServesTheCache(t *testing.T) {
 			Title: "Новость страны", Summary: "коротко", URL: "https://example.ru/2", PublishedAt: now,
 		},
 	}
-	handler := NewTool(store, 24*time.Hour)(stubRef())
+	settings := testTools(time.UTC)
+	handler := handlerOf(t, store, settings, core.SessionRef{ConversationID: "conv-1"}, readNewsName)
 	raw, err := handler.Execute(context.Background(), []byte(`{"level":"city","limit":5}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
@@ -288,13 +300,19 @@ func TestReadNewsToolServesTheCache(t *testing.T) {
 	if !strings.Contains(answer, "Кино на Невском") || strings.Contains(answer, "Новость страны") {
 		t.Fatalf("answer = %s", answer)
 	}
-	if !strings.Contains(answer, "https://example.ru/1") || !strings.Contains(answer, "Фонтанка") {
-		t.Fatalf("answer has no link or source: %s", answer)
+	if !strings.Contains(answer, `"id":1`) || !strings.Contains(answer, "Фонтанка") {
+		t.Fatalf("answer has no id or source: %s", answer)
+	}
+
+	// сводка помнит прочитанное: панель показывает то же, что видел персонаж
+	if len(store.reasons["conv-1"]) != 1 || store.reasons["conv-1"][0] != WhyReadNews {
+		t.Fatalf("reasons = %v", store.reasons["conv-1"])
 	}
 
 	// пустой кеш это не ошибка
-	empty := NewTool(newFakeStore(), time.Hour)(stubRef())
-	raw, err = empty.Execute(context.Background(), []byte(`{"level":"any"}`))
+	empty := newFakeStore()
+	emptyHandler := handlerOf(t, empty, settings, core.SessionRef{}, readNewsName)
+	raw, err = emptyHandler.Execute(context.Background(), []byte(`{}`))
 	if err != nil {
 		t.Fatalf("empty cache: %v", err)
 	}
@@ -317,7 +335,8 @@ func TestReadNewsFiltersLevelBeforeTheLimit(t *testing.T) {
 		ID: 99, SourceID: "fontanka", SourceName: "Фонтанка", Level: LevelCity,
 		Title: "Новость города", URL: "https://example.ru/city", PublishedAt: now.Add(-time.Hour),
 	})
-	handler := NewTool(store, 24*time.Hour)(stubRef())
+	settings := testTools(time.UTC)
+	handler := handlerOf(t, store, settings, core.SessionRef{}, readNewsName)
 	raw, err := handler.Execute(context.Background(), []byte(`{"level":"city","limit":1}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
@@ -328,31 +347,86 @@ func TestReadNewsFiltersLevelBeforeTheLimit(t *testing.T) {
 }
 
 func TestReadNewsRejectsBadArguments(t *testing.T) {
-	handler := NewTool(newFakeStore(), time.Hour)(stubRef())
-	for _, args := range []string{`{"level":"galaxy"}`, `{"level":"city","extra":1}`, `{}`} {
+	store := newFakeStore()
+	settings := testTools(time.UTC)
+	handler := handlerOf(t, store, settings, core.SessionRef{}, readNewsName)
+	for _, args := range []string{`{"level":"galaxy"}`, `{"level":"city","extra":1}`} {
 		if _, err := handler.Execute(context.Background(), []byte(args)); err == nil {
 			t.Fatalf("%s passed validation", args)
 		}
 	}
-	if _, err := ParseReadNews([]byte(`{"level":"any","limit":50}`)); err != nil {
-		t.Fatalf("limit must be clamped: %v", err)
+	// уровень необязателен, предел ограничен сверху
+	parsed, err := ParseReadNews([]byte(`{"limit":50}`))
+	if err != nil {
+		t.Fatalf("level must be optional: %v", err)
+	}
+	if parsed.Level != "any" || parsed.Limit != MaxToolItems {
+		t.Fatalf("parsed = %+v", parsed)
 	}
 }
 
-func TestUsedRefusesAnotherUsersConversation(t *testing.T) {
+func TestReadNewsItemOpensTheRecord(t *testing.T) {
+	now := time.Date(2026, 3, 6, 22, 30, 0, 0, time.UTC)
 	store := newFakeStore()
-	store.items = []Item{{ID: 1, Title: "Кино", URL: "https://example.ru/1", PublishedAt: time.Now().UTC()}}
-	store.used["conv-1"] = []int64{1}
-	collector := testCollector(store, time.Now().UTC())
-	if _, err := collector.Used(context.Background(), "user-2", "conv-1"); !errors.Is(err, kstore.ErrNotFound) {
-		t.Fatalf("stranger got the news: %v", err)
+	store.items = []Item{{
+		ID: 42, SourceID: "fontanka", SourceName: "Фонтанка", Level: LevelCity,
+		Title: "Кино на Невском", Summary: "Зал вернули к весне",
+		URL: "https://example.ru/42?utm_source=rss", CanonicalURL: "https://example.ru/42",
+		PublishedAt: now,
+	}}
+	settings := testTools(time.FixedZone("MSK", 3*60*60))
+	handler := handlerOf(t, store, settings, core.SessionRef{ConversationID: "conv-1"}, readOneName)
+	raw, err := handler.Execute(context.Background(), []byte(`{"id":42}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
 	}
-	used, err := collector.Used(context.Background(), "user-1", "conv-1")
-	if err != nil || len(used) != 1 {
-		t.Fatalf("owner read: %v, %d items", err, len(used))
+	answer := string(raw)
+	for _, want := range []string{"Кино на Невском", "Зал вернули к весне", "Фонтанка", "https://example.ru/42", "07.03 01:30"} {
+		if !strings.Contains(answer, want) {
+			t.Fatalf("answer %s has no %q", answer, want)
+		}
 	}
-	if _, err := collector.Used(context.Background(), "user-1", "missing"); !errors.Is(err, kstore.ErrNotFound) {
-		t.Fatalf("missing conversation: %v", err)
+	if strings.Contains(answer, "utm_source") {
+		t.Fatalf("answer keeps tracking: %s", answer)
+	}
+	if len(store.reasons["conv-1"]) != 1 || store.reasons["conv-1"][0] != WhyReadOne {
+		t.Fatalf("reasons = %v", store.reasons["conv-1"])
+	}
+}
+
+func TestReadNewsItemRejectsUnknownID(t *testing.T) {
+	store := newFakeStore()
+	settings := testTools(time.UTC)
+	handler := handlerOf(t, store, settings, core.SessionRef{}, readOneName)
+	if _, err := handler.Execute(context.Background(), []byte(`{"id":777}`)); !errors.Is(err, ErrNoSuchNews) {
+		t.Fatalf("unknown id: %v", err)
+	}
+	for _, args := range []string{`{}`, `{"id":0}`, `{"id":"42"}`} {
+		if _, err := handler.Execute(context.Background(), []byte(args)); !errors.Is(err, ErrInvalidArgs) {
+			t.Fatalf("%s: %v", args, err)
+		}
+	}
+}
+
+// дата в ответе тула считается по городу, а не по серверу
+func TestToolDateFollowsTheCityClock(t *testing.T) {
+	store := newFakeStore()
+	location := time.FixedZone("MSK", 3*60*60)
+	published := time.Date(2026, 3, 5, 22, 30, 0, 0, time.UTC)
+	store.items = []Item{{
+		ID: 5, SourceID: "fontanka", SourceName: "Фонтанка", Level: LevelCity, Title: "Новость",
+		URL: "https://example.ru/5", PublishedAt: published,
+	}}
+	settings := testTools(location)
+	settings.Window = 100000 * time.Hour
+	handler := handlerOf(t, store, settings, core.SessionRef{}, readNewsName)
+	raw, err := handler.Execute(context.Background(), []byte(`{"level":"city"}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	want := published.In(location).Format("02.01 15:04")
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("answer %s has no city date %s", raw, want)
 	}
 }
 
@@ -365,7 +439,7 @@ func TestMaybeRefreshRunsOnce(t *testing.T) {
 		_, _ = io.WriteString(w, `<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>`)
 	}))
 	defer server.Close()
-	store := newFakeStore(Source{ID: "on", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: server.URL, Active: true})
+	store := newFakeStore(Source{ID: "on", Level: LevelCity, Language: "ru", URL: server.URL, Active: true})
 	collector := testCollector(store, time.Now().UTC())
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
@@ -382,40 +456,6 @@ func TestMaybeRefreshRunsOnce(t *testing.T) {
 	}
 }
 
-func stubRef() core.SessionRef {
-	return core.SessionRef{SessionID: "sess"}
-}
-
-// все источники лежат: переписка продолжается без блока новостей
-func TestAllSourcesDownLeaveTheDialogWithoutNews(t *testing.T) {
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer dead.Close()
-	store := newFakeStore(
-		Source{ID: "a", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: dead.URL, Active: true},
-		Source{ID: "b", Level: LevelCountry, Kind: KindRSS, Language: "ru", URL: dead.URL, Active: true},
-	)
-	collector := testCollector(store, time.Now().UTC())
-	result, err := collector.Refresh(context.Background())
-	if err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	if len(result.Failed) != 2 || result.Saved != 0 {
-		t.Fatalf("result = %+v", result)
-	}
-	if len(store.items) != 0 {
-		t.Fatalf("items = %d, want nothing from dead sources", len(store.items))
-	}
-	lines, err := collector.NewsLines(context.Background(), "conv-1")
-	if err != nil {
-		t.Fatalf("lines: %v", err)
-	}
-	if len(lines) != 0 {
-		t.Fatalf("lines = %v", lines)
-	}
-}
-
 // после неудачи следующая попытка ждёт RetryAfter, а не идёт на каждом ходе
 func TestRetryAfterStopsHammeringDeadSources(t *testing.T) {
 	var calls atomic.Int64
@@ -425,7 +465,7 @@ func TestRetryAfterStopsHammeringDeadSources(t *testing.T) {
 	}))
 	defer dead.Close()
 	now := time.Date(2026, 3, 6, 12, 0, 0, 0, time.UTC)
-	store := newFakeStore(Source{ID: "a", Level: LevelCity, Kind: KindRSS, Language: "ru", URL: dead.URL, Active: true})
+	store := newFakeStore(Source{ID: "a", Level: LevelCity, Language: "ru", URL: dead.URL, Active: true})
 	collector := testCollector(store, now)
 	if _, err := collector.Refresh(context.Background()); err != nil {
 		t.Fatalf("first refresh: %v", err)

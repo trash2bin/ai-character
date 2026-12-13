@@ -100,23 +100,21 @@ func seedLife(ctx context.Context, store *pgstore.Store, lifePath string) error 
 }
 
 func seedCity(ctx context.Context, store *pgstore.Store, cityPath string) error {
-	places, sources, err := seed.LoadCity(cityPath)
+	loaded, err := seed.LoadCity(cityPath)
 	if err != nil {
 		return err
 	}
-	for _, place := range places {
-		if err := store.SaveCityPlace(ctx, news.Place{ID: place.ID, Name: place.Name, Kind: place.Kind, District: place.District}); err != nil {
-			return err
-		}
-	}
-	for _, source := range sources {
-		if err := store.SaveNewsSource(ctx, news.Source{
-			ID: source.ID, Name: source.Name, Level: news.Level(source.Level), Kind: news.Kind(source.Kind),
+	// одной транзакцией: половина справочника хуже, чем никакого
+	sources := make([]news.Source, 0, len(loaded.Sources))
+	for _, source := range loaded.Sources {
+		sources = append(sources, news.Source{
+			ID: source.ID, Name: source.Name, Level: news.Level(source.Level),
 			Language: source.Language, URL: source.URL, Active: source.Active,
-		}); err != nil {
-			return err
-		}
+		})
 	}
-	fmt.Printf("city: %d places, %d news sources\n", len(places), len(sources))
+	if err := store.SaveCityDraft(ctx, loaded.Profile, loaded.Places, sources); err != nil {
+		return err
+	}
+	fmt.Printf("city: %s, %d places, %d news sources\n", loaded.Profile.Name, len(loaded.Places), len(loaded.Sources))
 	return nil
 }

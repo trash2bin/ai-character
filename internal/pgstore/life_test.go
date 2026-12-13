@@ -27,6 +27,7 @@ func loadLifeSeed(t *testing.T) life.Snapshot {
 
 func TestLifeSeedIsIdempotent(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	snapshot := loadLifeSeed(t)
 
@@ -51,6 +52,7 @@ func TestLifeSeedIsIdempotent(t *testing.T) {
 
 func TestLifeEventEditKeepsIdentity(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	snapshot := loadLifeSeed(t)
 	if err := store.SaveLife(ctx, snapshot); err != nil {
@@ -79,6 +81,7 @@ func TestLifeEventEditKeepsIdentity(t *testing.T) {
 
 func TestMachineMessageSourceIsUnique(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	conversationID := "conv-life"
 	state := seedConversation(t, store, conversationID, 0)
@@ -113,6 +116,7 @@ func catchUpService(t *testing.T, store *Store, now time.Time) *life.Service {
 
 func TestLifeCatchUpWritesTheJournal(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	if err := store.SaveLife(ctx, loadLifeSeed(t)); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -187,6 +191,7 @@ func TestLifeCatchUpWritesTheJournal(t *testing.T) {
 
 func TestLifeOccurrenceIsUnique(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	snapshot := loadLifeSeed(t)
 	if err := store.SaveLife(ctx, snapshot); err != nil {
@@ -212,6 +217,7 @@ func TestLifeOccurrenceIsUnique(t *testing.T) {
 
 func TestMachineMessageIsVisibleToTheKernelAndOrdered(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	conversationID := "conv-publish"
 	state := seedConversation(t, store, conversationID, 0)
@@ -259,6 +265,7 @@ func TestMachineMessageIsVisibleToTheKernelAndOrdered(t *testing.T) {
 
 func TestEnginePublishesBeforeTheTurn(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	snapshot := life.Snapshot{
 		Arcs: []life.Arc{{ID: "test-arc", Title: "Тест", Active: true}},
@@ -304,6 +311,7 @@ func TestEnginePublishesBeforeTheTurn(t *testing.T) {
 // влияние наступившего события двигает настроение один раз, а журнал ссылается на событие
 func TestEngineAppliesEventImpactOnce(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	characterID := seededMood(t, store)
 	snapshot := life.Snapshot{
@@ -389,6 +397,7 @@ func TestEngineAppliesEventImpactOnce(t *testing.T) {
 // выключенная арка убирает свои события из расписания, но не из журнала и не из переписки
 func TestDisabledArcStopsItsEvents(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	if err := store.SaveLife(ctx, loadLifeSeed(t)); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -426,6 +435,7 @@ func TestDisabledArcStopsItsEvents(t *testing.T) {
 // выключение арки не трогает прошлое: опубликованное сообщение остаётся в переписке
 func TestDisablingArcKeepsPastPublications(t *testing.T) {
 	store := newStore(t)
+	seedCityDraft(t, store)
 	ctx := context.Background()
 	if err := store.SaveLife(ctx, loadLifeSeed(t)); err != nil {
 		t.Fatalf("seed: %v", err)

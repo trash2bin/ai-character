@@ -99,7 +99,6 @@ type Character struct {
 
 // жизнь персонажа: слот это час в таймзоне города, догон ограничен лимитом публикаций.
 type Life struct {
-	Timezone          string
 	MaxPublications   int
 	QuietHours        int
 	MaxCatchUpSlots   int
@@ -119,7 +118,6 @@ type News struct {
 	Window     time.Duration
 	Limit      int
 	MaxItems   int
-	Candidates int
 	RetryAfter time.Duration
 }
 
@@ -227,7 +225,6 @@ func Load(lookup Lookup) (Config, error) {
 			PromptBytes: r.integer("PROMPT_MAX_BYTES", 12000),
 		},
 		Life: Life{
-			Timezone:          r.str("LIFE_TIMEZONE", "Europe/Moscow"),
 			MaxPublications:   r.integer("LIFE_MAX_PUBLICATIONS", 3),
 			QuietHours:        r.integer("LIFE_QUIET_HOURS", 2),
 			MaxCatchUpSlots:   r.integer("LIFE_MAX_CATCHUP_SLOTS", 168),
@@ -243,9 +240,7 @@ func Load(lookup Lookup) (Config, error) {
 			TTL:        r.duration("NEWS_TTL", 30*time.Minute),
 			Timeout:    r.duration("NEWS_TIMEOUT", 10*time.Second),
 			Window:     r.duration("NEWS_WINDOW", 72*time.Hour),
-			Limit:      r.integer("NEWS_LIMIT", 5),
 			MaxItems:   r.integer("NEWS_MAX_ITEMS", 50),
-			Candidates: r.integer("NEWS_CANDIDATES", 200),
 			RetryAfter: r.duration("NEWS_RETRY_AFTER", 5*time.Minute),
 		},
 		Embedding: Embedding{
@@ -299,9 +294,6 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.Life.MaxPublications > 0, "LIFE_MAX_PUBLICATIONS must be positive")
 	r.check(cfg.Life.QuietHours >= 0, "LIFE_QUIET_HOURS must not be negative")
 	r.check(cfg.Life.MaxCatchUpSlots > 0 && cfg.Life.MaxCatchUpSlots <= 24*30, "LIFE_MAX_CATCHUP_SLOTS must be positive and at most a month of hours")
-	if _, err := time.LoadLocation(cfg.Life.Timezone); err != nil {
-		r.check(false, "LIFE_TIMEZONE must be a known IANA zone")
-	}
 	r.check(cfg.Mood.HalfLife > 0, "MOOD_HALF_LIFE must be positive")
 	r.check(cfg.Mood.MaxDeltaPerTurn > 0 && cfg.Mood.MaxDeltaPerTurn <= 1, "MOOD_MAX_DELTA_PER_TURN must be within 0..1")
 	r.check(cfg.Mood.JournalThreshold >= 0 && cfg.Mood.JournalThreshold < 1, "MOOD_JOURNAL_THRESHOLD must be within 0..1")
@@ -309,9 +301,7 @@ func Load(lookup Lookup) (Config, error) {
 	r.check(cfg.News.TTL > 0, "NEWS_TTL must be positive")
 	r.check(cfg.News.Timeout > 0, "NEWS_TIMEOUT must be positive")
 	r.check(cfg.News.Window > 0, "NEWS_WINDOW must be positive")
-	r.check(cfg.News.Limit > 0 && cfg.News.Limit <= 20, "NEWS_LIMIT must be within 1..20")
 	r.check(cfg.News.MaxItems > 0, "NEWS_MAX_ITEMS must be positive")
-	r.check(cfg.News.Candidates >= cfg.News.Limit, "NEWS_CANDIDATES must not be smaller than NEWS_LIMIT")
 	r.check(cfg.News.RetryAfter >= 0, "NEWS_RETRY_AFTER must not be negative")
 	// провайдер эмбеддингов по умолчанию тот же, что у модели: ключ и адрес совпадают
 	if cfg.Embedding.BaseURL == "" {

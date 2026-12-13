@@ -50,10 +50,10 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.HTTP.BodyLimit != 64<<10 {
 		t.Fatalf("body limit = %d", cfg.HTTP.BodyLimit)
 	}
-	if cfg.Life.Timezone != "Europe/Moscow" || cfg.Life.MaxPublications != 3 {
+	if cfg.Life.MaxPublications != 3 {
 		t.Fatalf("life = %+v", cfg.Life)
 	}
-	if cfg.News.TTL != 30*time.Minute || cfg.News.Limit != 5 || cfg.News.Window != 72*time.Hour {
+	if cfg.News.TTL != 30*time.Minute || cfg.News.Window != 72*time.Hour {
 		t.Fatalf("news = %+v", cfg.News)
 	}
 }
@@ -82,11 +82,6 @@ func TestCompactionThresholdsMustAgree(t *testing.T) {
 
 func TestNewsSettingsAreValidated(t *testing.T) {
 	env := valid()
-	env["NEWS_LIMIT"] = "0"
-	if _, err := Load(lookupFrom(env)); err == nil {
-		t.Fatal("zero news limit passed validation")
-	}
-	env["NEWS_LIMIT"] = "5"
 	env["NEWS_TTL"] = "0s"
 	if _, err := Load(lookupFrom(env)); err == nil {
 		t.Fatal("zero news ttl passed validation")
@@ -130,7 +125,6 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"relative base url": {"LLM_BASE_URL": "api.example.com"},
 		"soft above hard":   {"COMPACTION_SOFT_TOKENS": "50000"},
 		"min above max":     {"DB_MIN_CONNS": "16"},
-		"unknown timezone":  {"LIFE_TIMEZONE": "Mars/Olympus"},
 		"zero publications": {"LIFE_MAX_PUBLICATIONS": "0"},
 		"catch up forever":  {"LIFE_MAX_CATCHUP_SLOTS": "9000"},
 	}

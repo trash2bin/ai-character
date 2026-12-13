@@ -3,11 +3,13 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/trash2bin/agentygo/core"
 
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/news"
 )
 
@@ -21,23 +23,22 @@ func newsItem(sourceID, canonical string) news.Item {
 		Language:     "ru",
 		Level:        news.LevelCity,
 		PublishedAt:  time.Now().UTC().Add(-time.Hour),
-		Places:       []string{"avrora"},
-		Topics:       []string{"cinema"},
 	}
 }
 
 func seededNews(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := context.Background()
+	seedCity(t, s)
 	for _, source := range []news.Source{
-		{ID: "fontanka", Name: "Фонтанка", Level: news.LevelCity, Kind: news.KindRSS, Language: "ru", URL: "https://example.ru/a.rss", Active: true},
-		{ID: "tass", Name: "ТАСС", Level: news.LevelCountry, Kind: news.KindRSS, Language: "ru", URL: "https://example.ru/b.rss", Active: false},
+		{ID: "fontanka", Name: "Фонтанка", Level: news.LevelCity, Language: "ru", URL: "https://example.ru/a.rss", Active: true},
+		{ID: "tass", Name: "ТАСС", Level: news.LevelCountry, Language: "ru", URL: "https://example.ru/b.rss", Active: false},
 	} {
-		if err := s.SaveNewsSource(ctx, source); err != nil {
+		if err := s.SaveNewsSource(ctx, source, "spb"); err != nil {
 			t.Fatalf("save source %s: %v", source.ID, err)
 		}
 	}
-	if err := s.SaveCityPlace(ctx, news.Place{ID: "avrora", Name: "Кинотеатр «Аврора»", Kind: "work", District: "centralny"}); err != nil {
+	if err := s.SaveCityPlace(ctx, city.Place{ID: "avrora", Name: "Кинотеатр «Аврора»", Kind: "work", District: "centralny"}, "spb"); err != nil {
 		t.Fatalf("save place: %v", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestConversationNewsKeepSourceAndLink(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("items = %d", len(items))
 	}
-	selected := []news.Selected{{Item: items[0], Score: 3, Why: "место: avrora"}}
+	selected := []news.Selected{{Item: items[0], Why: news.WhyReadNews}}
 	if err := store.SaveConversationNews(ctx, conversation.ID, selected); err != nil {
 		t.Fatalf("save used: %v", err)
 	}
@@ -202,27 +203,31 @@ func TestConversationNewsKeepSourceAndLink(t *testing.T) {
 		t.Fatalf("used = %+v", used[0])
 	}
 	// причина отбора хранится вместе со следом: по ней видно, почему новость в контексте
-	if used[0].Why != "место: avrora" {
+	if used[0].Why != news.WhyReadNews {
 		t.Fatalf("why = %q", used[0].Why)
 	}
 }
 
-func TestVocabularyComesFromPlacesAndTopics(t *testing.T) {
+// чтение одной новости идёт по номеру: неизвестный номер это не пустая запись
+func TestNewsItemIsReadByID(t *testing.T) {
 	store := newStore(t)
 	ctx := context.Background()
 	seededNews(t, store)
-	if _, _, err := store.SaveCharacter(ctx, loadSeed(t)); err != nil {
-		t.Fatalf("seed character: %v", err)
+	if _, err := store.SaveNews(ctx, []news.Item{newsItem("fontanka", "https://example.ru/news/9")}); err != nil {
+		t.Fatalf("save news: %v", err)
 	}
-	store.SetCharacter("nina")
-	vocabulary, err := store.Vocabulary(ctx)
+	items, err := store.RecentNews(ctx, time.Now().UTC().Add(-24*time.Hour), 5, "")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("recent: %v, %d items", err, len(items))
+	}
+	item, err := store.NewsItem(ctx, items[0].ID)
 	if err != nil {
-		t.Fatalf("vocabulary: %v", err)
+		t.Fatalf("news item: %v", err)
 	}
-	if len(vocabulary.Places) == 0 || len(vocabulary.Topics) == 0 {
-		t.Fatalf("vocabulary = %+v", vocabulary)
+	if item.Title == "" || item.SourceName != "Фонтанка" || item.CanonicalURL != "https://example.ru/news/9" {
+		t.Fatalf("item = %+v", item)
 	}
-	if _, ok := vocabulary.Topics["cinema"]; !ok {
-		t.Fatalf("topics = %+v", vocabulary.Topics)
+	if _, err := store.NewsItem(ctx, items[0].ID+1000); !errors.Is(err, news.ErrNotFound) {
+		t.Fatalf("unknown id: %v", err)
 	}
 }

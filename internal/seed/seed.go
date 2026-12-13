@@ -2,6 +2,7 @@
 package seed
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 
@@ -132,7 +133,10 @@ func decode(path string, into any) error {
 	if err != nil {
 		return fmt.Errorf("read seed %s: %w", path, err)
 	}
-	if err := yaml.Unmarshal(raw, into); err != nil {
+	// опечатка в ключе иначе проходит молча: сид грузится без части данных
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(into); err != nil {
 		return fmt.Errorf("decode seed %s: %w", path, err)
 	}
 	return nil

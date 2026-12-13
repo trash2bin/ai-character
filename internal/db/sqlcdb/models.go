@@ -118,13 +118,26 @@ type CharacterVersion struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
-type CityPlace struct {
-	ID        string
+type City struct {
+	Slug      string
 	Name      string
-	Kind      string
-	District  string
+	Country   string
+	Timezone  string
+	Language  string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type CityPlace struct {
+	ID           string
+	Name         string
+	Kind         string
+	District     string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+	CityID       string
+	Archived     bool
+	DistrictSlug string
 }
 
 type CompactionRun struct {
@@ -311,8 +324,6 @@ type NewsItem struct {
 	Language     string
 	Level        string
 	PublishedAt  pgtype.Timestamptz
-	Places       []string
-	Topics       []string
 	CreatedAt    pgtype.Timestamptz
 }
 
@@ -320,12 +331,13 @@ type NewsSource struct {
 	ID        string
 	Name      string
 	Level     string
-	Kind      string
 	Language  string
 	Url       string
 	Active    bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	CityID    pgtype.Text
+	Archived  bool
 }
 
 type NewsSourceState struct {

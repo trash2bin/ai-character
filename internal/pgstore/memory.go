@@ -16,6 +16,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/ai-character/internal/character"
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 	"github.com/trash2bin/ai-character/internal/memory"
 )
@@ -502,7 +503,7 @@ func (s *Store) LoreDocuments(ctx context.Context, characterID string) ([]memory
 	if err != nil {
 		return nil, err
 	}
-	places, err := s.CityPlaces(ctx)
+	places, err := s.CityPlaces(ctx, city.PlaceFilter{})
 	if err != nil {
 		return nil, err
 	}

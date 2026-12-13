@@ -11,15 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const cityName = `-- name: CityName :one
-select name from city_places where kind = 'city' order by id limit 1
+const archiveCityPlace = `-- name: ArchiveCityPlace :execrows
+update city_places set archived = true, updated_at = now() where id = $1
 `
 
-func (q *Queries) CityName(ctx context.Context) (string, error) {
-	row := q.db.QueryRow(ctx, cityName)
-	var name string
-	err := row.Scan(&name)
-	return name, err
+func (q *Queries) ArchiveCityPlace(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveCityPlace, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const archiveNewsSource = `-- name: ArchiveNewsSource :execrows
+update news_sources set archived = true, active = false, updated_at = now() where id = $1
+`
+
+func (q *Queries) ArchiveNewsSource(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveNewsSource, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const conversationOwner = `-- name: ConversationOwner :one
@@ -33,9 +46,84 @@ func (q *Queries) ConversationOwner(ctx context.Context, id string) (string, err
 	return user_id, err
 }
 
+const countCities = `-- name: CountCities :one
+select count(*) from cities
+`
+
+func (q *Queries) CountCities(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countCities)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const getCity = `-- name: GetCity :one
+select slug, name, country, timezone, language from cities order by slug limit 1
+`
+
+type GetCityRow struct {
+	Slug     string
+	Name     string
+	Country  string
+	Timezone string
+	Language string
+}
+
+func (q *Queries) GetCity(ctx context.Context) (GetCityRow, error) {
+	row := q.db.QueryRow(ctx, getCity)
+	var i GetCityRow
+	err := row.Scan(
+		&i.Slug,
+		&i.Name,
+		&i.Country,
+		&i.Timezone,
+		&i.Language,
+	)
+	return i, err
+}
+
+const getNewsItem = `-- name: GetNewsItem :one
+select n.id, n.source_id, coalesce(nullif(s.name, ''), s.id)::text as source_name,
+       n.title, n.summary, n.url, n.canonical_url, n.language, n.level, n.published_at
+from news_items n
+join news_sources s on s.id = n.source_id
+where n.id = $1
+`
+
+type GetNewsItemRow struct {
+	ID           int64
+	SourceID     string
+	SourceName   string
+	Title        string
+	Summary      string
+	Url          string
+	CanonicalUrl string
+	Language     string
+	Level        string
+	PublishedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) GetNewsItem(ctx context.Context, id int64) (GetNewsItemRow, error) {
+	row := q.db.QueryRow(ctx, getNewsItem, id)
+	var i GetNewsItemRow
+	err := row.Scan(
+		&i.ID,
+		&i.SourceID,
+		&i.SourceName,
+		&i.Title,
+		&i.Summary,
+		&i.Url,
+		&i.CanonicalUrl,
+		&i.Language,
+		&i.Level,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
 const insertNewsItem = `-- name: InsertNewsItem :execrows
-insert into news_items (source_id, title, summary, url, canonical_url, language, level, published_at, places, topics)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+insert into news_items (source_id, title, summary, url, canonical_url, language, level, published_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
 on conflict (canonical_url) do nothing
 `
 
@@ -48,8 +136,6 @@ type InsertNewsItemParams struct {
 	Language     string
 	Level        string
 	PublishedAt  pgtype.Timestamptz
-	Places       []string
-	Topics       []string
 }
 
 func (q *Queries) InsertNewsItem(ctx context.Context, arg InsertNewsItemParams) (int64, error) {
@@ -62,8 +148,6 @@ func (q *Queries) InsertNewsItem(ctx context.Context, arg InsertNewsItemParams) 
 		arg.Language,
 		arg.Level,
 		arg.PublishedAt,
-		arg.Places,
-		arg.Topics,
 	)
 	if err != nil {
 		return 0, err
@@ -96,14 +180,15 @@ func (q *Queries) LatestNewsSuccess(ctx context.Context) (pgtype.Timestamptz, er
 }
 
 const listActiveNewsSources = `-- name: ListActiveNewsSources :many
-select id, name, level, kind, language, url, active from news_sources where active order by level, id
+select id, name, level, language, url, active from news_sources
+where active and not archived
+order by level, id
 `
 
 type ListActiveNewsSourcesRow struct {
 	ID       string
 	Name     string
 	Level    string
-	Kind     string
 	Language string
 	Url      string
 	Active   bool
@@ -122,7 +207,6 @@ func (q *Queries) ListActiveNewsSources(ctx context.Context) ([]ListActiveNewsSo
 			&i.ID,
 			&i.Name,
 			&i.Level,
-			&i.Kind,
 			&i.Language,
 			&i.Url,
 			&i.Active,
@@ -138,18 +222,36 @@ func (q *Queries) ListActiveNewsSources(ctx context.Context) ([]ListActiveNewsSo
 }
 
 const listCityPlaces = `-- name: ListCityPlaces :many
-select id, name, kind, district from city_places order by id
+select id, name, kind, district, district_slug from city_places
+where not archived
+  and ($1::text is null or kind = $1::text)
+  and ($2::text is null or district_slug = $2::text)
+order by case kind
+             when 'work' then 0
+             when 'home' then 1
+             when 'transport' then 2
+             when 'cafe' then 3
+             when 'park' then 4
+             else 5
+         end, name
 `
 
-type ListCityPlacesRow struct {
-	ID       string
-	Name     string
-	Kind     string
-	District string
+type ListCityPlacesParams struct {
+	Kind     pgtype.Text
+	District pgtype.Text
 }
 
-func (q *Queries) ListCityPlaces(ctx context.Context) ([]ListCityPlacesRow, error) {
-	rows, err := q.db.Query(ctx, listCityPlaces)
+type ListCityPlacesRow struct {
+	ID           string
+	Name         string
+	Kind         string
+	District     string
+	DistrictSlug string
+}
+
+// работа и дом важнее кафе: модель видит те адреса, где персонаж проводит день
+func (q *Queries) ListCityPlaces(ctx context.Context, arg ListCityPlacesParams) ([]ListCityPlacesRow, error) {
+	rows, err := q.db.Query(ctx, listCityPlaces, arg.Kind, arg.District)
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +264,7 @@ func (q *Queries) ListCityPlaces(ctx context.Context) ([]ListCityPlacesRow, erro
 			&i.Name,
 			&i.Kind,
 			&i.District,
+			&i.DistrictSlug,
 		); err != nil {
 			return nil, err
 		}
@@ -175,7 +278,7 @@ func (q *Queries) ListCityPlaces(ctx context.Context) ([]ListCityPlacesRow, erro
 
 const listConversationNews = `-- name: ListConversationNews :many
 select n.id, n.source_id, n.title, n.summary, n.url, n.canonical_url, n.language, n.level,
-       n.published_at, n.places, n.topics, coalesce(nullif(s.name, ''), s.id) as source_name,
+       n.published_at, coalesce(nullif(s.name, ''), s.id) as source_name,
        c.selected_at, c.reason
 from conversation_news c
 join news_items n on n.id = c.news_id
@@ -194,8 +297,6 @@ type ListConversationNewsRow struct {
 	Language     string
 	Level        string
 	PublishedAt  pgtype.Timestamptz
-	Places       []string
-	Topics       []string
 	SourceName   string
 	SelectedAt   pgtype.Timestamptz
 	Reason       string
@@ -220,8 +321,6 @@ func (q *Queries) ListConversationNews(ctx context.Context, conversationID strin
 			&i.Language,
 			&i.Level,
 			&i.PublishedAt,
-			&i.Places,
-			&i.Topics,
 			&i.SourceName,
 			&i.SelectedAt,
 			&i.Reason,
@@ -237,14 +336,13 @@ func (q *Queries) ListConversationNews(ctx context.Context, conversationID strin
 }
 
 const listNewsSources = `-- name: ListNewsSources :many
-select id, name, level, kind, language, url, active from news_sources order by level, id
+select id, name, level, language, url, active from news_sources order by level, id
 `
 
 type ListNewsSourcesRow struct {
 	ID       string
 	Name     string
 	Level    string
-	Kind     string
 	Language string
 	Url      string
 	Active   bool
@@ -263,7 +361,6 @@ func (q *Queries) ListNewsSources(ctx context.Context) ([]ListNewsSourcesRow, er
 			&i.ID,
 			&i.Name,
 			&i.Level,
-			&i.Kind,
 			&i.Language,
 			&i.Url,
 			&i.Active,
@@ -280,7 +377,7 @@ func (q *Queries) ListNewsSources(ctx context.Context) ([]ListNewsSourcesRow, er
 
 const listRecentNews = `-- name: ListRecentNews :many
 select n.id, n.source_id, coalesce(nullif(s.name, ''), s.id)::text as source_name,
-       n.title, n.summary, n.url, n.canonical_url, n.language, n.level, n.published_at, n.places, n.topics
+       n.title, n.summary, n.url, n.canonical_url, n.language, n.level, n.published_at
 from news_items n
 join news_sources s on s.id = n.source_id
 where n.published_at > $1
@@ -306,8 +403,6 @@ type ListRecentNewsRow struct {
 	Language     string
 	Level        string
 	PublishedAt  pgtype.Timestamptz
-	Places       []string
-	Topics       []string
 }
 
 func (q *Queries) ListRecentNews(ctx context.Context, arg ListRecentNewsParams) ([]ListRecentNewsRow, error) {
@@ -330,8 +425,6 @@ func (q *Queries) ListRecentNews(ctx context.Context, arg ListRecentNewsParams) 
 			&i.Language,
 			&i.Level,
 			&i.PublishedAt,
-			&i.Places,
-			&i.Topics,
 		); err != nil {
 			return nil, err
 		}
@@ -369,6 +462,33 @@ func (q *Queries) LoadNewsSourceState(ctx context.Context, sourceID string) (Loa
 		&i.LastError,
 	)
 	return i, err
+}
+
+const renameCity = `-- name: RenameCity :exec
+update cities
+set slug = $2, name = $3, country = $4, timezone = $5, language = $6, updated_at = now()
+where slug = $1
+`
+
+type RenameCityParams struct {
+	Slug     string
+	Slug_2   string
+	Name     string
+	Country  string
+	Timezone string
+	Language string
+}
+
+func (q *Queries) RenameCity(ctx context.Context, arg RenameCityParams) error {
+	_, err := q.db.Exec(ctx, renameCity,
+		arg.Slug,
+		arg.Slug_2,
+		arg.Name,
+		arg.Country,
+		arg.Timezone,
+		arg.Language,
+	)
+	return err
 }
 
 const saveConversationNews = `-- name: SaveConversationNews :exec
@@ -421,43 +541,79 @@ func (q *Queries) SaveNewsSourceState(ctx context.Context, arg SaveNewsSourceSta
 	return err
 }
 
-const upsertCityPlace = `-- name: UpsertCityPlace :exec
-insert into city_places (id, name, kind, district)
-values ($1, $2, $3, $4)
-on conflict (id) do update
+const upsertCity = `-- name: UpsertCity :exec
+insert into cities (slug, name, country, timezone, language)
+values ($1, $2, $3, $4, $5)
+on conflict (slug) do update
 set name = excluded.name,
+    country = excluded.country,
+    timezone = excluded.timezone,
+    language = excluded.language,
+    updated_at = now()
+`
+
+type UpsertCityParams struct {
+	Slug     string
+	Name     string
+	Country  string
+	Timezone string
+	Language string
+}
+
+func (q *Queries) UpsertCity(ctx context.Context, arg UpsertCityParams) error {
+	_, err := q.db.Exec(ctx, upsertCity,
+		arg.Slug,
+		arg.Name,
+		arg.Country,
+		arg.Timezone,
+		arg.Language,
+	)
+	return err
+}
+
+const upsertCityPlace = `-- name: UpsertCityPlace :exec
+insert into city_places (id, city_id, name, kind, district, district_slug)
+values ($1, $2, $3, $4, $5, $6)
+on conflict (id) do update
+set city_id = excluded.city_id,
+    name = excluded.name,
     kind = excluded.kind,
     district = excluded.district,
+    district_slug = excluded.district_slug,
     updated_at = now()
 `
 
 type UpsertCityPlaceParams struct {
-	ID       string
-	Name     string
-	Kind     string
-	District string
+	ID           string
+	CityID       string
+	Name         string
+	Kind         string
+	District     string
+	DistrictSlug string
 }
 
 func (q *Queries) UpsertCityPlace(ctx context.Context, arg UpsertCityPlaceParams) error {
 	_, err := q.db.Exec(ctx, upsertCityPlace,
 		arg.ID,
+		arg.CityID,
 		arg.Name,
 		arg.Kind,
 		arg.District,
+		arg.DistrictSlug,
 	)
 	return err
 }
 
 const upsertNewsSource = `-- name: UpsertNewsSource :exec
-insert into news_sources (id, name, level, kind, language, url, active)
+insert into news_sources (id, name, level, language, url, active, city_id)
 values ($1, $2, $3, $4, $5, $6, $7)
 on conflict (id) do update
 set name = excluded.name,
     level = excluded.level,
-    kind = excluded.kind,
     language = excluded.language,
     url = excluded.url,
     active = excluded.active,
+    city_id = excluded.city_id,
     updated_at = now()
 `
 
@@ -465,10 +621,10 @@ type UpsertNewsSourceParams struct {
 	ID       string
 	Name     string
 	Level    string
-	Kind     string
 	Language string
 	Url      string
 	Active   bool
+	CityID   pgtype.Text
 }
 
 func (q *Queries) UpsertNewsSource(ctx context.Context, arg UpsertNewsSourceParams) error {
@@ -476,10 +632,10 @@ func (q *Queries) UpsertNewsSource(ctx context.Context, arg UpsertNewsSourcePara
 		arg.ID,
 		arg.Name,
 		arg.Level,
-		arg.Kind,
 		arg.Language,
 		arg.Url,
 		arg.Active,
+		arg.CityID,
 	)
 	return err
 }

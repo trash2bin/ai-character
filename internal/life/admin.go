@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/trash2bin/ai-character/internal/city"
 )
 
 var (
@@ -18,6 +20,8 @@ type AdminStore interface {
 	ListLifeEvents(ctx context.Context) ([]Event, error)
 	SaveLifeArc(ctx context.Context, arc Arc) error
 	SaveLifeEvent(ctx context.Context, event Event) error
+	// места нужны для проверки ссылки: событие происходит в конкретном месте справочника
+	CityPlaces(ctx context.Context, filter city.PlaceFilter) ([]city.Place, error)
 }
 
 type Catalog struct {
@@ -51,7 +55,8 @@ func (a *Admin) List(ctx context.Context) (Catalog, error) {
 	return Catalog{Arcs: arcs, Events: events}, nil
 }
 
-// SaveEvent проверяет запись против текущих арок: ссылка на выключенную арку допустима, на несуществующую нет.
+// проверяет запись против текущих арок и мест: ссылка на выключенную арку допустима,
+// на несуществующую нет. Место проверяется здесь же, иначе внешний ключ вернул бы 500.
 func (a *Admin) SaveEvent(ctx context.Context, event Event) error {
 	arcs, err := a.Store.ListLifeArcs(ctx)
 	if err != nil {
@@ -64,10 +69,30 @@ func (a *Admin) SaveEvent(ctx context.Context, event Event) error {
 	if err := event.Validate(known); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if err := a.checkPlace(ctx, event.PlaceSlug); err != nil {
+		return err
+	}
 	if err := a.Store.SaveLifeEvent(ctx, event); err != nil {
 		return err
 	}
 	return nil
+}
+
+// пропускает пустое место: событие не обязано происходить в конкретной точке.
+func (a *Admin) checkPlace(ctx context.Context, slug string) error {
+	if strings.TrimSpace(slug) == "" {
+		return nil
+	}
+	places, err := a.Store.CityPlaces(ctx, city.PlaceFilter{})
+	if err != nil {
+		return err
+	}
+	for _, place := range places {
+		if place.ID == slug {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: life event place %q is not in the city directory", ErrInvalid, slug)
 }
 
 func (a *Admin) SaveArc(ctx context.Context, arc Arc) error {

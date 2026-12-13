@@ -305,25 +305,7 @@ func (s *Store) SessionCost(ctx context.Context, sessionID string) (float64, err
 
 // Advisory lock диалога: переживает падение воркера, в отличие от мьютекса.
 func (s *Store) TryLock(ctx context.Context, conversationID string) (func(), bool, error) {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("acquire connection for lock: %w", err)
-	}
-	var acquired bool
-	if err := conn.QueryRow(ctx, "select pg_try_advisory_lock(hashtext($1))", conversationID).Scan(&acquired); err != nil {
-		conn.Release()
-		return nil, false, fmt.Errorf("take compaction lock: %w", err)
-	}
-	if !acquired {
-		conn.Release()
-		return nil, false, nil
-	}
-	return func() {
-		if _, err := conn.Exec(context.WithoutCancel(ctx), "select pg_advisory_unlock(hashtext($1))", conversationID); err != nil {
-			s.log.Warn("compaction lock is not released", "conversation", conversationID, "error", err)
-		}
-		conn.Release()
-	}, true, nil
+	return s.tryLock(ctx, conversationID)
 }
 
 // Номер из общего счётчика сообщений и заметок под блокировкой диалога.

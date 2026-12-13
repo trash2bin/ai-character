@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -13,13 +14,48 @@ import (
 	"github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/dbtest"
+	"github.com/trash2bin/ai-character/internal/news"
+	"github.com/trash2bin/ai-character/internal/seed"
 )
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
 	budget := core.Budget{MaxTurns: 5, MaxToolCalls: 5}
 	return New(dbtest.Pool(t), slog.New(slog.DiscardHandler), budget, core.Budget{MaxTurns: 2, MaxToolCalls: 5})
+}
+
+// справочник города из черновика: события жизни ссылаются на места по идентификатору.
+func seedCityDraft(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := context.Background()
+	loaded, err := seed.LoadCity(filepath.Join("..", "..", "docs", "seed", "city.yaml"))
+	if err != nil {
+		t.Fatalf("load city draft: %v", err)
+	}
+	sources := make([]news.Source, 0, len(loaded.Sources))
+	for _, source := range loaded.Sources {
+		sources = append(sources, news.Source{
+			ID: source.ID, Name: source.Name, Level: news.Level(source.Level),
+			Language: source.Language, URL: source.URL, Active: source.Active,
+		})
+	}
+	if err := s.SaveCityDraft(ctx, loaded.Profile, loaded.Places, sources); err != nil {
+		t.Fatalf("save city draft: %v", err)
+	}
+}
+
+// город обязателен для мест и локальных источников: внешний ключ не даст их сохранить без него.
+func seedCity(t *testing.T, s *Store) {
+	t.Helper()
+	profile := city.Profile{
+		Slug: "spb", Name: "Санкт-Петербург", Country: "Россия",
+		Timezone: "Europe/Moscow", Language: "ru",
+	}
+	if err := s.SaveCity(context.Background(), profile); err != nil {
+		t.Fatalf("save city: %v", err)
+	}
 }
 
 func textMessage(role core.Role, text string) core.Message {

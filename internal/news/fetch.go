@@ -14,7 +14,7 @@ import (
 	"github.com/mmcdole/gofeed"
 )
 
-// Feed это ответ источника: новости и заголовки для следующего условного запроса.
+// ответ источника: новости и заголовки для следующего условного запроса.
 type Feed struct {
 	Items        []Item
 	ETag         string
@@ -22,10 +22,10 @@ type Feed struct {
 	NotModified  bool
 }
 
-// ErrSource отдаёт отказ источника: сбор продолжается по остальным.
+// отдаёт отказ источника: сбор продолжается по остальным.
 var ErrSource = errors.New("news source failed")
 
-// Fetcher ходит в сеть за одной лентой.
+// ходит в сеть за одной лентой.
 type Fetcher struct {
 	Client *http.Client
 	Parser *gofeed.Parser
@@ -33,7 +33,7 @@ type Fetcher struct {
 	MaxItems int
 }
 
-// NewFetcher собирает клиента с таймаутом из настроек.
+// собирает клиента с таймаутом из настроек.
 func NewFetcher(timeout time.Duration, maxItems int) *Fetcher {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -48,11 +48,8 @@ func NewFetcher(timeout time.Duration, maxItems int) *Fetcher {
 	}
 }
 
-// Fetch читает ленту и учитывает состояние источника: 304 не тратит трафик.
+// читает ленту и учитывает состояние источника: 304 не тратит трафик.
 func (f *Fetcher) Fetch(ctx context.Context, source Source, state State) (Feed, error) {
-	if source.Kind != KindRSS {
-		return Feed{}, fmt.Errorf("%w: source %s is %s, not rss", ErrSource, source.ID, source.Kind)
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
 	if err != nil {
 		return Feed{}, fmt.Errorf("%w: %w", ErrSource, err)
@@ -98,7 +95,7 @@ func (f *Fetcher) Fetch(ctx context.Context, source Source, state State) (Feed, 
 	}, nil
 }
 
-// itemOf превращает запись ленты в новость, отбрасывая всё без ссылки и заголовка.
+// превращает запись ленты в новость, отбрасывая всё без ссылки и заголовка.
 func itemOf(entry *gofeed.Item, source Source) (Item, bool) {
 	if entry == nil {
 		return Item{}, false
@@ -133,7 +130,7 @@ func itemOf(entry *gofeed.Item, source Source) (Item, bool) {
 	}, true
 }
 
-// Summary чистит краткое описание от разметки и обрезает: полный текст статьи не хранится.
+// чистит краткое описание от разметки и обрезает: полный текст статьи не хранится.
 func Summary(raw string) string {
 	plain := html.UnescapeString(stripTags(raw))
 	plain = strings.Join(strings.Fields(plain), " ")
@@ -145,7 +142,7 @@ func Summary(raw string) string {
 	return plain
 }
 
-// stripTags убирает парные теги; одиночная скобка остаётся текстом, иначе описание теряет хвост.
+// убирает парные теги; одиночная скобка остаётся текстом, иначе описание теряет хвост.
 func stripTags(raw string) string {
 	var out strings.Builder
 	rest := raw

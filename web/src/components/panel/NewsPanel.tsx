@@ -34,7 +34,7 @@ export function NewsPanel({ conversationId }: { conversationId: string }) {
     <div className="rounded-[13px] border border-line bg-surface-2 p-4">
       <p className="text-[13px] font-medium">Новости в разговоре</p>
       <p className="mt-1 text-[12px] leading-relaxed text-muted">
-        Заголовки, которые попали в контекст. Ссылка открывает первоисточник, полный текст здесь не хранится.
+        Что персонаж прочитал и чем именно. Ссылка открывает первоисточник, полный текст здесь не хранится.
       </p>
       {status && (
         <p className="mt-2 text-[11px] text-muted" aria-live="polite">
@@ -66,6 +66,7 @@ export function NewsPanel({ conversationId }: { conversationId: string }) {
                 {item.source}
               </a>{' '}
               · {item.level === 'city' ? 'город' : 'страна'} · {when(item.published_at)}
+              {item.why && <> · {item.why}</>}
             </span>
           </li>
         ))}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/trash2bin/ai-character/internal/character"
 	"github.com/trash2bin/ai-character/internal/chat"
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/compaction"
 	"github.com/trash2bin/ai-character/internal/config"
 	"github.com/trash2bin/ai-character/internal/dbtest"
@@ -45,7 +46,7 @@ func testConfig() config.Config {
 		Character: config.Character{ID: "nina", PromptBytes: 12000},
 		// генерация подробности выключена: ходы в этих тестах не платят за второй прогон
 		Life: config.Life{
-			Timezone: "Europe/Moscow", MaxPublications: 3, MaxCatchUpSlots: 168,
+			MaxPublications: 3, MaxCatchUpSlots: 168,
 			GenerationTimeout: 5 * time.Second,
 		},
 	}
@@ -635,6 +636,15 @@ func TestPublishedEventReachesTheAnswer(t *testing.T) {
 	model := &llm.ScriptedClient{Responses: []llm.Response{spoken("кресла вывезли, стало гулко")}}
 	built := newTestApp(t, model)
 	ctx := context.Background()
+	// событие ссылается на место по идентификатору: справочник нужен до публикации
+	if err := built.Store.SaveCity(ctx, city.Profile{
+		Slug: "spb", Name: "Санкт-Петербург", Country: "Россия", Timezone: "Europe/Moscow", Language: "ru",
+	}); err != nil {
+		t.Fatalf("seed city: %v", err)
+	}
+	if err := built.Store.SaveCityPlace(ctx, city.Place{ID: "avrora", Name: "Кинотеатр «Аврора»", Kind: "work"}, "spb"); err != nil {
+		t.Fatalf("seed place: %v", err)
+	}
 	snapshot := life.Snapshot{
 		Arcs: []life.Arc{{ID: "turn-arc", Title: "Ремонт", Active: true}},
 		Events: []life.Event{{
@@ -650,7 +660,7 @@ func TestPublishedEventReachesTheAnswer(t *testing.T) {
 	if err := built.Store.CreateConversation(ctx, core.Conversation{ID: "c-life", UserID: "u-life"}); err != nil {
 		t.Fatalf("create conversation: %v", err)
 	}
-	anchor := life.SlotOf(time.Now(), mustLocation(t, testConfig().Life.Timezone)).Add(-time.Hour)
+	anchor := life.SlotOf(time.Now(), time.UTC).Add(-time.Hour)
 	if _, _, err := built.Store.RecordLifeSlot(ctx, "c-life", life.Decision{SlotAt: anchor, Outcome: life.OutcomeNone}); err != nil {
 		t.Fatalf("anchor slot: %v", err)
 	}
@@ -686,13 +696,4 @@ func TestPublishedEventReachesTheAnswer(t *testing.T) {
 	if !noteReachedThePrompt(turnRequest, "Во втором зале вывезли кресла.; место: avrora") {
 		t.Fatalf("the note did not reach the prompt before the reply: %+v", turnRequest.Messages)
 	}
-}
-
-func mustLocation(t *testing.T, name string) *time.Location {
-	t.Helper()
-	location, err := time.LoadLocation(name)
-	if err != nil {
-		t.Fatalf("load location %s: %v", name, err)
-	}
-	return location
 }

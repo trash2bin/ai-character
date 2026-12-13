@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/reaction"
 )
 
@@ -161,5 +162,73 @@ func TestPromptCarriesReactionsAsEvents(t *testing.T) {
 	}
 	if strings.Contains(plain, "Реакции человека") {
 		t.Fatalf("reactions block is in the prompt although the reader failed: %s", plain)
+	}
+}
+
+type fakeCity struct {
+	profile city.Profile
+	places  []city.Place
+}
+
+func (f *fakeCity) CityProfile(context.Context) (city.Profile, error) { return f.profile, nil }
+
+func (f *fakeCity) CityPlaces(_ context.Context, _ city.PlaceFilter) ([]city.Place, error) {
+	return f.places, nil
+}
+
+// город приходит из справочника: смена названия в профиле меняет собранный промпт
+func TestPromptTakesTheCityFromTheProfile(t *testing.T) {
+	composer := &Composer{Reader: fakeCanon{}, ID: "nina", Limit: -1, City: &fakeCity{
+		profile: city.Profile{Slug: "spb", Name: "Санкт-Петербург", Country: "Россия", Timezone: "Europe/Moscow"},
+		places:  []city.Place{{ID: "pyshechnaya", Name: "Пышечная", Kind: "cafe", District: "Центральный"}},
+	}}
+	text, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if !strings.Contains(text, "Санкт-Петербург, Россия") {
+		t.Fatalf("city is not in the prompt: %s", text)
+	}
+	if !strings.Contains(text, "- Пышечная (Центральный)") {
+		t.Fatalf("places are not in the prompt: %s", text)
+	}
+	composer.City = &fakeCity{profile: city.Profile{Slug: "msk", Name: "Москва", Country: "Россия", Timezone: "Europe/Moscow"}}
+	renamed, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if strings.Contains(renamed, "Санкт-Петербург") || !strings.Contains(renamed, "Москва, Россия") {
+		t.Fatalf("prompt kept the old city: %s", renamed)
+	}
+}
+
+// без города в справочнике блок не собирается, а ответ не ломается
+func TestPromptWithoutCityHasNoBlock(t *testing.T) {
+	composer := &Composer{Reader: fakeCanon{}, ID: "nina", Limit: -1, City: &fakeCity{}}
+	text, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if strings.Contains(text, "Где ты живёшь") {
+		t.Fatalf("city block is in the prompt although the city is not seeded: %s", text)
+	}
+}
+
+// мест в блоке города не больше восьми: справочник не вытесняет разговор
+func TestPromptCapsTheCityPlaces(t *testing.T) {
+	places := make([]city.Place, 0, 12)
+	for index := 0; index < 12; index++ {
+		places = append(places, city.Place{ID: "place", Name: "Место " + string(rune('а'+index))})
+	}
+	composer := &Composer{Reader: fakeCanon{}, ID: "nina", Limit: -1, City: &fakeCity{
+		profile: city.Profile{Slug: "spb", Name: "Санкт-Петербург", Timezone: "Europe/Moscow"},
+		places:  places,
+	}}
+	text, _, err := composer.Prompt(context.Background(), "c1")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if got := strings.Count(text, "- Место "); got != cityPlacesLimit {
+		t.Fatalf("places in the prompt = %d, want %d", got, cityPlacesLimit)
 	}
 }

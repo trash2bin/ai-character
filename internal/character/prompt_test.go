@@ -40,12 +40,11 @@ func fullContext() Context {
 		}},
 		Mood:        MoodLine{Label: "скорее устало", Reason: "разговор задел"},
 		Preferences: []string{"просил говорить короче"},
-		City:        "Петербург, Петроградская сторона",
+		City:        CityContext{Name: "Петербург", Country: "Россия", Places: []string{"Пышечная (Центральный)"}},
 		Facts:       []string{"работает по ночам"},
 		FactsTotal:  1,
 		Topics:      []Topic{{Slug: "cinema", Label: "Кино"}},
 		Reactions:   []reaction.OnReply{{Seq: 4, Reaction: reaction.Confused, Reply: "Нина, ты как?"}},
-		News:        []string{"на Невском открыли старый кинотеатр"},
 		Notes:       []string{"человек сегодня вернулся к разговору о работе"},
 		Rules:       []string{"не признавайся, что ты программа", "пиши коротко"},
 	}
@@ -60,7 +59,6 @@ var blockMarkers = []string{
 	"Как с тобой говорить",
 	"О чём тебе интересно",
 	"Реакции человека на твои реплики",
-	"Новости города",
 	"Заметки к разговору",
 	"Правила, которые ты держишь",
 }
@@ -171,7 +169,6 @@ func TestReactionsGoBeforeFacts(t *testing.T) {
 func TestBuildTruncatesFromTheEnd(t *testing.T) {
 	context := fullContext()
 	context.Notes = []string{strings.Repeat("заметка ", 400)}
-	context.News = []string{strings.Repeat("новость ", 400)}
 	context.Facts = []string{strings.Repeat("факт ", 400)}
 	unlimited, err := Build(context, 0)
 	if err != nil {
@@ -264,60 +261,6 @@ func TestMoodLineHasNoNumbers(t *testing.T) {
 	}
 	if !strings.Contains(line, "напряжённо") || !strings.Contains(line, "разговор задел") {
 		t.Fatalf("mood line = %q", line)
-	}
-}
-
-// снапшот блока: одна новость это одна строка из заголовка, описания, источника и ссылки
-func TestNewsBlockSnapshot(t *testing.T) {
-	context := fullContext()
-	context.News = []string{"На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"}
-	prompt, err := Build(context, 0)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	start := strings.Index(prompt, "Новости города:")
-	if start < 0 {
-		t.Fatal("news block is missing")
-	}
-	block := prompt[start:]
-	if end := strings.Index(block, "\n\n"); end >= 0 {
-		block = block[:end]
-	}
-	want := "Новости города:\n- На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"
-	if block != want {
-		t.Fatalf("block = %q, want %q", block, want)
-	}
-}
-
-// новость в контексте это заголовок, краткое описание, источник и ссылка: полный текст не вставляется
-func TestNewsBlockKeepsLinksNotArticles(t *testing.T) {
-	context := fullContext()
-	context.News = []string{"На Невском открыли старый кинотеатр. Зал обещают вернуть к весне (Фонтанка, https://example.ru/a)"}
-	prompt, err := Build(context, 0)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	if !strings.Contains(prompt, "https://example.ru/a") || !strings.Contains(prompt, "Фонтанка") {
-		t.Fatal("news block lost the source or the link")
-	}
-	if strings.Contains(prompt, "<p>") || strings.Contains(prompt, "<div") {
-		t.Fatal("markup from the feed reached the prompt")
-	}
-}
-
-// без новостей блока нет, а промпт остаётся валидным
-func TestEmptyNewsLeaveNoBlock(t *testing.T) {
-	context := fullContext()
-	context.News = nil
-	prompt, err := Build(context, 0)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	if strings.Contains(prompt, "Новости города") {
-		t.Fatal("empty news left an empty block")
-	}
-	if strings.Contains(prompt, "\n\n\n") {
-		t.Fatal("empty block left a hole in the prompt")
 	}
 }
 
@@ -502,8 +445,7 @@ func TestPreferencesSurviveLongerThanCity(t *testing.T) {
 	context := Context{
 		Profile:     Profile{Name: "Нина Ковалёва", Age: 33},
 		Preferences: []string{"просил говорить короче"},
-		City:        strings.Repeat("город ", 200),
-		News:        []string{strings.Repeat("новость ", 100)},
+		City:        CityContext{Name: "Петербург", Country: strings.Repeat("город ", 200)},
 	}
 	short, err := Build(context, 400)
 	if err != nil {

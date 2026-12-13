@@ -84,86 +84,67 @@ news_sources:
   - slug: fontanka
     name: Фонтанка
     level: city
-    kind: rss
     language: ru
     url: https://www.fontanka.ru/rss-feeds/rss.xml
     active: true
   - slug: dp
     name: Деловой Петербург
     level: city
-    kind: rss
     language: ru
     url: https://www.dp.ru/news.rss
     active: true
   - slug: vecherka-spb
     name: Вечерний Санкт-Петербург
     level: city
-    kind: rss
     language: ru
     url: https://vecherka-spb.ru/feed/
     active: true
   - slug: gazeta-spb
     name: Газета Санкт-Петербурга
     level: city
-    kind: rss
     language: ru
     url: https://gazeta.spb.ru/feed/
     active: true
   - slug: zaks
     name: Законодательное собрание Санкт-Петербурга
     level: city
-    kind: rss
     language: ru
     url: https://www.zaks.ru/rss/
     active: true
   - slug: bumaga
     name: Бумага
     level: city
-    kind: rss
     language: ru
     url: https://paperpaper.ru/feed/
     active: true
     # проверить на стенде: с машины разработчика соединение не устанавливается
-  - slug: afisha-avrora
-    name: Афиша кинотеатра «Аврора»
-    level: city
-    kind: manual
-    language: ru
-    url: https://avrora.spb.ru/
-    active: false
-    # проверить на стенде: ручной ввод, редактор переносит афишу в новости руками
   - slug: tass
     name: ТАСС
     level: country
-    kind: rss
     language: ru
     url: https://tass.ru/rss/v2.xml
     active: true
   - slug: interfax
     name: Интерфакс
     level: country
-    kind: rss
     language: ru
     url: https://www.interfax.ru/rss.asp
     active: true
   - slug: ria
     name: РИА Новости
     level: country
-    kind: rss
     language: ru
     url: https://ria.ru/export/rss2/archive/index.xml
     active: true
   - slug: rbc
     name: РБК
     level: country
-    kind: rss
     language: ru
     url: https://rssexport.rbc.ru/rbcnews/news/30/full.rss
     active: true
   - slug: lenta
     name: Лента.ру
     level: country
-    kind: rss
     language: ru
     url: https://lenta.ru/rss/news
     active: true

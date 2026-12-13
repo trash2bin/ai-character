@@ -17,17 +17,24 @@ const blockSeparator = "\n\n"
 
 // порядок блоков в промпте и порядок их усечения — контракт, а не настройка.
 var (
-	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "preferences", "topics", "reactions", "news", "notes", "rules"}
-	truncateOrder = []string{"news", "notes", "reactions", "facts", "topics", "city", "preferences", "mood"}
+	blockOrder    = []string{"boundaries", "profile", "mood", "city", "facts", "preferences", "topics", "reactions", "notes", "rules"}
+	truncateOrder = []string{"notes", "reactions", "facts", "topics", "city", "preferences", "mood"}
 	untouchable   = map[string]bool{"boundaries": true, "profile": true, "rules": true}
 )
+
+// город персонажа: профиль из справочника и знакомые места.
+type CityContext struct {
+	Name    string
+	Country string
+	Places  []string
+}
 
 // всё, что попадает в контекст: отсутствующие данные дают пустой блок.
 type Context struct {
 	Profile Profile
 	Friends []Friend
 	Mood    MoodLine
-	City    string
+	City    CityContext
 	// Preferences это просьбы о манере, записанные фактами памяти
 	Preferences []string
 	Facts       []string
@@ -40,7 +47,6 @@ type Context struct {
 	Topics     []Topic
 	// Reactions это реакции человека на реплики персонажа: модель решает сама, что они значат
 	Reactions []reaction.OnReply
-	News      []string
 	Notes     []string
 	Rules     []string
 }
@@ -83,7 +89,7 @@ func (c Context) blocks() (map[string]string, error) {
 	if c.Mood.Label != "" {
 		data["mood"] = c.Mood
 	}
-	if c.City != "" {
+	if c.City.Name != "" {
 		data["city"] = c.City
 	}
 	if len(c.Facts) > 0 || len(c.Kin) > 0 {
@@ -99,9 +105,6 @@ func (c Context) blocks() (map[string]string, error) {
 	}
 	if len(c.Reactions) > 0 {
 		data["reactions"] = map[string][]reaction.OnReply{"Reactions": c.Reactions}
-	}
-	if len(c.News) > 0 {
-		data["news"] = map[string][]string{"News": c.News}
 	}
 	if len(c.Notes) > 0 {
 		data["notes"] = map[string][]string{"Notes": c.Notes}

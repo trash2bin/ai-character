@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/trash2bin/agentygo/store"
 
+	"github.com/trash2bin/ai-character/internal/city"
 	"github.com/trash2bin/ai-character/internal/db/sqlcdb"
 	"github.com/trash2bin/ai-character/internal/news"
 )
@@ -25,7 +25,7 @@ func (s *Store) NewsSources(ctx context.Context, onlyActive bool) ([]news.Source
 		}
 		for _, row := range rows {
 			sources = append(sources, news.Source{
-				ID: row.ID, Name: row.Name, Level: news.Level(row.Level), Kind: news.Kind(row.Kind),
+				ID: row.ID, Name: row.Name, Level: news.Level(row.Level),
 				Language: row.Language, URL: row.Url, Active: row.Active,
 			})
 		}
@@ -37,48 +37,62 @@ func (s *Store) NewsSources(ctx context.Context, onlyActive bool) ([]news.Source
 	}
 	for _, row := range rows {
 		sources = append(sources, news.Source{
-			ID: row.ID, Name: row.Name, Level: news.Level(row.Level), Kind: news.Kind(row.Kind),
+			ID: row.ID, Name: row.Name, Level: news.Level(row.Level),
 			Language: row.Language, URL: row.Url, Active: row.Active,
 		})
 	}
 	return sources, nil
 }
 
-func (s *Store) SaveNewsSource(ctx context.Context, source news.Source) error {
+// пишет источник: локальный получает город, всероссийский остаётся без него.
+func (s *Store) SaveNewsSource(ctx context.Context, source news.Source, citySlug string) error {
+	var cityID pgtype.Text
+	if source.Level == news.LevelCity && citySlug != "" {
+		cityID = pgtype.Text{String: citySlug, Valid: true}
+	}
 	if err := s.q.UpsertNewsSource(ctx, sqlcdb.UpsertNewsSourceParams{
 		ID:       source.ID,
 		Name:     source.Name,
 		Level:    string(source.Level),
-		Kind:     string(source.Kind),
 		Language: source.Language,
 		Url:      source.URL,
 		Active:   source.Active,
+		CityID:   cityID,
 	}); err != nil {
 		return fmt.Errorf("save news source %s: %w", source.ID, err)
 	}
 	return nil
 }
 
-func (s *Store) SaveCityPlace(ctx context.Context, place news.Place) error {
+func (s *Store) SaveCityPlace(ctx context.Context, place city.Place, cityID string) error {
 	if err := s.q.UpsertCityPlace(ctx, sqlcdb.UpsertCityPlaceParams{
-		ID:       place.ID,
-		Name:     place.Name,
-		Kind:     place.Kind,
-		District: place.District,
+		ID:           place.ID,
+		CityID:       cityID,
+		Name:         place.Name,
+		Kind:         place.Kind,
+		District:     place.District,
+		DistrictSlug: place.DistrictSlug,
 	}); err != nil {
 		return fmt.Errorf("save city place %s: %w", place.ID, err)
 	}
 	return nil
 }
 
-func (s *Store) CityPlaces(ctx context.Context) ([]news.Place, error) {
-	rows, err := s.q.ListCityPlaces(ctx)
+// отдаёт места города без архивных: по ним собирается блок города.
+func (s *Store) CityPlaces(ctx context.Context, filter city.PlaceFilter) ([]city.Place, error) {
+	rows, err := s.q.ListCityPlaces(ctx, sqlcdb.ListCityPlacesParams{
+		Kind:     optionalText(filter.Kind),
+		District: optionalText(filter.District),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list city places: %w", err)
 	}
-	places := make([]news.Place, 0, len(rows))
+	places := make([]city.Place, 0, len(rows))
 	for _, row := range rows {
-		places = append(places, news.Place{ID: row.ID, Name: row.Name, Kind: row.Kind, District: row.District})
+		places = append(places, city.Place{
+			ID: row.ID, Name: row.Name, Kind: row.Kind,
+			District: row.District, DistrictSlug: row.DistrictSlug,
+		})
 	}
 	return places, nil
 }
@@ -123,7 +137,7 @@ func (s *Store) LatestNewsAttempt(ctx context.Context) (time.Time, error) {
 	return timeOf(at), nil
 }
 
-// ConversationOwner отдаёт владельца диалога: по нему проверяется доступ к новостям разговора.
+// отдаёт владельца диалога: по нему проверяется доступ к новостям разговора.
 func (s *Store) ConversationOwner(ctx context.Context, conversationID string) (string, error) {
 	userID, err := s.q.ConversationOwner(ctx, conversationID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -143,7 +157,7 @@ func (s *Store) LatestNewsSuccess(ctx context.Context) (time.Time, error) {
 	return timeOf(at), nil
 }
 
-// SaveNews возвращает число действительно новых записей: повторный сбор не создаёт копий.
+// возвращает число действительно новых записей: повторный сбор не создаёт копий.
 // Один источник пишется одной транзакцией: половина ленты не должна осесть в базе при сбое.
 func (s *Store) SaveNews(ctx context.Context, items []news.Item) (int, error) {
 	if len(items) == 0 {
@@ -166,8 +180,6 @@ func (s *Store) SaveNews(ctx context.Context, items []news.Item) (int, error) {
 			Language:     item.Language,
 			Level:        string(item.Level),
 			PublishedAt:  stamp(item.PublishedAt),
-			Places:       emptyIfNil(item.Places),
-			Topics:       emptyIfNil(item.Topics),
 		})
 		if err != nil {
 			return 0, fmt.Errorf("save news %s: %w", item.CanonicalURL, err)
@@ -202,14 +214,35 @@ func (s *Store) RecentNews(ctx context.Context, since time.Time, limit int, leve
 			Language:     row.Language,
 			Level:        news.Level(row.Level),
 			PublishedAt:  timeOf(row.PublishedAt),
-			Places:       row.Places,
-			Topics:       row.Topics,
 		})
 	}
 	return items, nil
 }
 
-// SaveConversationNews запоминает новости контекста вместе с причиной отбора.
+// отдаёт сохранённую новость по номеру: инструмент чтения не ходит в сеть.
+func (s *Store) NewsItem(ctx context.Context, id int64) (news.Item, error) {
+	row, err := s.q.GetNewsItem(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return news.Item{}, news.ErrNotFound
+	}
+	if err != nil {
+		return news.Item{}, fmt.Errorf("news item %d: %w", id, err)
+	}
+	return news.Item{
+		ID:           row.ID,
+		SourceID:     row.SourceID,
+		SourceName:   row.SourceName,
+		Title:        row.Title,
+		Summary:      row.Summary,
+		URL:          row.Url,
+		CanonicalURL: row.CanonicalUrl,
+		Language:     row.Language,
+		Level:        news.Level(row.Level),
+		PublishedAt:  timeOf(row.PublishedAt),
+	}, nil
+}
+
+// запоминает прочитанные новости вместе с причиной.
 func (s *Store) SaveConversationNews(ctx context.Context, conversationID string, selected []news.Selected) error {
 	for _, item := range selected {
 		if err := s.q.SaveConversationNews(ctx, sqlcdb.SaveConversationNewsParams{
@@ -223,7 +256,7 @@ func (s *Store) SaveConversationNews(ctx context.Context, conversationID string,
 	return nil
 }
 
-// ConversationNews отдаёт новости, которые были в контексте диалога, с источником и ссылкой.
+// отдаёт новости, которые были в контексте диалога, с источником и ссылкой.
 func (s *Store) ConversationNews(ctx context.Context, conversationID string) ([]news.Used, error) {
 	rows, err := s.q.ListConversationNews(ctx, conversationID)
 	if err != nil {
@@ -261,45 +294,133 @@ func timeOf(stamp pgtype.Timestamptz) time.Time {
 	return stamp.Time
 }
 
-func emptyIfNil(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return values
+// берёт блокировку сбора: в отличие от мьютекса, её видит другой процесс.
+func (s *Store) TryLockNewsRefresh(ctx context.Context) (func(), bool, error) {
+	return s.tryLock(ctx, newsRefreshLock)
 }
 
-// Vocabulary собирает слова, по которым новость узнаётся как близкая персонажу.
-func (s *Store) Vocabulary(ctx context.Context) (news.Vocabulary, error) {
-	places, err := s.CityPlaces(ctx)
-	if err != nil {
-		return news.Vocabulary{}, err
-	}
-	topics, err := s.Topics(ctx, s.characterID)
-	if err != nil {
-		return news.Vocabulary{}, err
-	}
-	vocabulary := news.Vocabulary{
-		Places: make(map[string][]string, len(places)),
-		Topics: make(map[string][]string, len(topics)),
-	}
-	for _, place := range places {
-		// название места без служебных слов: «дом» и «большой» узнаются в любой новости
-		vocabulary.Places[place.ID] = news.PlaceWords(place.Name)
-	}
-	for _, topic := range topics {
-		vocabulary.Topics[topic.Slug] = append([]string{topic.Label}, topic.Synonyms...)
-	}
-	return vocabulary, nil
-}
-
-// CityName отдаёт город персонажа из справочника: он идёт в контекст отдельным блоком.
-func (s *Store) CityName(ctx context.Context) (string, error) {
-	name, err := s.q.CityName(ctx)
+// отдаёт город персонажа: без сида профиль пуст, и блок города не собирается.
+func (s *Store) CityProfile(ctx context.Context) (city.Profile, error) {
+	row, err := s.q.GetCity(ctx)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil
+			return city.Profile{}, nil
 		}
-		return "", fmt.Errorf("city name: %w", err)
+		return city.Profile{}, fmt.Errorf("city profile: %w", err)
 	}
-	return name, nil
+	return city.Profile{
+		Slug: row.Slug, Name: row.Name, Country: row.Country,
+		Timezone: row.Timezone, Language: row.Language,
+	}, nil
+}
+
+// пишет профиль города: сид обновляет его upsert'ом по slug.
+func (s *Store) SaveCity(ctx context.Context, profile city.Profile) error {
+	if err := saveCityProfile(ctx, s.q, profile); err != nil {
+		return fmt.Errorf("save city %s: %w", profile.Slug, err)
+	}
+	return nil
+}
+
+// убирает место из выбора, оставляя ссылки из истории живыми.
+func (s *Store) ArchiveCityPlace(ctx context.Context, id string) error {
+	affected, err := s.q.ArchiveCityPlace(ctx, id)
+	if err != nil {
+		return fmt.Errorf("archive city place %s: %w", id, err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("archive city place %s: %w", id, store.ErrNotFound)
+	}
+	return nil
+}
+
+// выключает источник навсегда: история ссылок на него остаётся.
+func (s *Store) ArchiveNewsSource(ctx context.Context, id string) error {
+	affected, err := s.q.ArchiveNewsSource(ctx, id)
+	if err != nil {
+		return fmt.Errorf("archive news source %s: %w", id, err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("archive news source %s: %w", id, store.ErrNotFound)
+	}
+	return nil
+}
+
+// пишет город, места и источники одной транзакцией: частичный справочник хуже пустого.
+func (s *Store) SaveCityDraft(ctx context.Context, profile city.Profile, places []city.Place, sources []news.Source) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin city draft: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	queries := sqlcdb.New(tx)
+	if err := saveCityProfile(ctx, queries, profile); err != nil {
+		return err
+	}
+	for _, place := range places {
+		if err := queries.UpsertCityPlace(ctx, sqlcdb.UpsertCityPlaceParams{
+			ID:           place.ID,
+			CityID:       profile.Slug,
+			Name:         place.Name,
+			Kind:         place.Kind,
+			District:     place.District,
+			DistrictSlug: place.DistrictSlug,
+		}); err != nil {
+			return fmt.Errorf("save city place %s: %w", place.ID, err)
+		}
+	}
+	for _, source := range sources {
+		var cityID pgtype.Text
+		if source.Level == news.LevelCity {
+			cityID = pgtype.Text{String: profile.Slug, Valid: true}
+		}
+		if err := queries.UpsertNewsSource(ctx, sqlcdb.UpsertNewsSourceParams{
+			ID: source.ID, Name: source.Name, Level: string(source.Level),
+			Language: source.Language, Url: source.URL, Active: source.Active, CityID: cityID,
+		}); err != nil {
+			return fmt.Errorf("save news source %s: %w", source.ID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit city draft: %w", err)
+	}
+	return nil
+}
+
+// город один на инсталляцию: второй отклоняется, а заглушка миграции переименовывается.
+func saveCityProfile(ctx context.Context, queries *sqlcdb.Queries, profile city.Profile) error {
+	count, err := queries.CountCities(ctx)
+	if err != nil {
+		return fmt.Errorf("count cities: %w", err)
+	}
+	if count > 0 {
+		row, err := queries.GetCity(ctx)
+		if err != nil {
+			return fmt.Errorf("city profile: %w", err)
+		}
+		if row.Slug != profile.Slug {
+			current := city.Profile{
+				Slug: row.Slug, Name: row.Name, Country: row.Country,
+				Timezone: row.Timezone, Language: row.Language,
+			}
+			if !current.Empty() {
+				return ErrOneCity
+			}
+			// слаг заглушки пришёл из старого справочника мест: сид задаёт свой, дети едут каскадом
+			if err := queries.RenameCity(ctx, sqlcdb.RenameCityParams{
+				Slug: row.Slug, Slug_2: profile.Slug, Name: profile.Name,
+				Country: profile.Country, Timezone: profile.Timezone, Language: profile.Language,
+			}); err != nil {
+				return fmt.Errorf("rename city %s to %s: %w", row.Slug, profile.Slug, err)
+			}
+			return nil
+		}
+	}
+	if err := queries.UpsertCity(ctx, sqlcdb.UpsertCityParams{
+		Slug: profile.Slug, Name: profile.Name, Country: profile.Country,
+		Timezone: profile.Timezone, Language: profile.Language,
+	}); err != nil {
+		return fmt.Errorf("save city %s: %w", profile.Slug, err)
+	}
+	return nil
 }

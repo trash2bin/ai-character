@@ -286,6 +286,7 @@ export function advanceLife(conversationId: string, hours: number): Promise<Life
 // новость, побывавшая в контексте диалога: заголовок, источник и ссылка
 export type NewsItem = {
   title: string;
+  why: string;
   summary: string;
   url: string;
   source: string;
