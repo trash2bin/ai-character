@@ -168,7 +168,7 @@ func compactionStateAnswerOf(state compaction.State) compactionStateAnswer {
 }
 
 func nothingToCompactReason(state compaction.State) string {
-	return fmt.Sprintf("сжимать нечего: %d непокрытых реплик на %d токенов при хвосте %d реплик и %d токенов",
+	return fmt.Sprintf("сжимать нечего: непокрытых реплик %d, токенов %d; хвост из %d реплик и %d токенов",
 		state.Uncovered, state.UncoveredTokens, state.TailMessages, state.TailBudgetTokens)
 }
 
